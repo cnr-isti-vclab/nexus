@@ -28,7 +28,7 @@ enum class ColoringMode {
 	ByVertexIndex,  // Color each vertex by its index
 	ByCluster,      // Color each vertex by which cluster it belongs to
 	ByMicroNode,    // Color each face by which micronode it belongs to
-	ByMacroNode,    // Color each vertex by which macro-node it belongs to (requires macro clustering)
+	ByMacroNode,    // Color each face by which macronode it belongs to
 };
 
 // Export mesh to PLY format with optional coloring

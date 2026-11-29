@@ -3,7 +3,7 @@
 ## Building
 
 *   **Spatial clustering**: Change from kdtree triangle soup streaming to out-of-core streaming indexed mesh processing with wedge table.
-*   **2 levels DAG**: 2-level clustering (macro and micro nodes). Macro is basically the current nexus level, we add a finer granularity.
+*   **2 levels DAG**: 2-level clustering (cluster is the old 'patch', micronode is the old 'node', to create the second level dag, we have macronodes (where micronode are the patches), using the same algorithm.
 *   **Textures**: Texture reparametrization per macro-node. Texture and geometry size in bins for easier GPU memory management.
 *   **Materials**: Single object single brdf, just with the minimal common requirements (don't store textures unused)
 
@@ -33,42 +33,39 @@ We use a memory mapped mesh to store and proces the initial mesh.
 
 # Current monolevel construction:
 
-1.  **Micro-nodes**: 
-* Make a subdivision in small (128/256) micro nodes of the model using METIS.
-* reorder the triangles, compute bounding volume for micronodes
-* split micronodes into microclusters (again metis per micronode)
-* reorder by microclusters.
-* IF TEX: reparametrize initial nodes for each:
-    * merge the clusters
-    * reparametrize the node
-    * rasterize the node in tex space to create new texture
-    * update wedges and texcvoords
-* TODO: the tex parametrization  needs to happena at macronode level
+1. **Initial micronodes**
+   * Partition the input triangles into initial clusters using the selected
+     clustering method (greedy or METIS), then reorder triangles and compute
+     cluster bounds.
+   * Split each initial cluster into smaller clusters and group those clusters
+     into an initial micronode.
+   * Group the initial micronodes into macronodes with METIS, targeting
+     `macro_node_faces` triangles per macronode.
+   * If textured, reparametrize each initial micronode: merge its clusters,
+     reparametrize the mesh, rasterize a texture, and update wedges and
+     texture coordinates.
+   * TODO: move texture parametrization to macronode level.
 
-1. ** Hierarchy **
-* copy vertices (do we need it?)
-* compute texel ratio see specific discussion
-* For each node:
-    * merge micronodes
-    * simplify
-    * split (less parts, minimize edge and try to erase old boundaries)
-* recompute all adjaceccies and normals
-* from the clusters create the new micronodes (metis)
-* IF TEX: reparaemetrize the micronode TODO this must happen at macronodelevel
+2. **Each hierarchy iteration**
+   * For every micronode on the current level, merge its clusters into a
+     temporary mesh and simplify that mesh.
+   * Split each simplified micronode into new clusters. This creates the
+     geometry for the next level; the clusters are appended to the next mesh.
+   * Recompute adjacency and normals for the next mesh.
+   * Use METIS to group the new clusters into micronodes for the next level.
+     The partition graph connects adjacent clusters and uses cluster sizes
+     and center distances when weighting the partition.
+   * Group those micronodes into macronodes with METIS, using the same target
+     and aggregating the cached cluster adjacency.
+   * If textured, reparametrize the new micronodes.
+   * TODO: move texture parametrization to macronode level.
 
-# Modifications for the second level
+# Remaining second-level work
 
-1. After the initial build of the micronodes 
-    * group them in macronodes,  
-    * THEN reparametrize
-    * sort clusters
-
-2. After the second level micronoes creation 
-    * compute the new macronodes minimizing edge and  preservation of boundary
-    * now reparametrize
-    * sort clusters
-
-In all of this we need to keep the list of micronodes for each macronode adn the resulting DAG.
+* Move texture reparameterization to macronode level and sort clusters for
+  locality.
+* Preserve the micronode membership and parent/child relationships needed to
+  construct the resulting DAG.
 
 
 ## Export to nxs

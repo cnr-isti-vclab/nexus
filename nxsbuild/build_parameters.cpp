@@ -210,6 +210,10 @@ bool BuildParameters::validate() const {
 		std::cerr << "Error: faces per cluster must be between 64 and 8192\n";
 		return false;
 	}
+	if (macro_node_faces <= 0) {
+		std::cerr << "Error: faces per macro-node must be greater than zero\n";
+		return false;
+	}
 
 	// Validate texture quality
 	if (texture_quality < 70 || texture_quality > 100) {

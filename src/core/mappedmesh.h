@@ -4,6 +4,8 @@
 #include "basemesh.h"
 #include "mesh_types.h"
 #include <mutex>
+#include <map>
+#include <vector>
 #include "json.hpp"
 #include <fstream>
 #include <iomanip>
@@ -53,6 +55,9 @@ public:
 	// Triangle to cluster mapping (memory-mapped)
 	MappedArray<Index> triangle_to_cluster;
 
+	// Weighted cluster adjacency, shared by micro- and macro-clustering.
+	std::vector<std::map<Index, double>> cluster_adjacency;
+
 	// Micronodes (in-memory, not memory-mapped)
 	std::vector<MicroNode> micronodes;
 	// Texture info for each micronode (memory-mapped)
@@ -77,6 +82,12 @@ private:
 	bool mapDataFiles(MappedFile::Mode mode);
 	std::filesystem::path pathFor(const char* fname) const { return dir / fname; }
 };
+
+// Convert a weighted adjacency map to CSR arrays, scaling edge weights to integers.
+void adjacency_to_csr(const std::vector<std::map<Index, double>>& adjacency,
+					  std::vector<Index>& xadj,
+					  std::vector<Index>& adjncy,
+					  std::vector<Index>& adjwgt);
 
 
 

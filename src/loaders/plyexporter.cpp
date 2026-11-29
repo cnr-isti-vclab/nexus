@@ -22,6 +22,7 @@ for more details.
 #include <cmath>
 #include <vector>
 #include <algorithm>
+#include <limits>
 
 namespace nx {
 
@@ -62,6 +63,43 @@ void export_ply(const MappedMesh& mesh,
 
 	if (coloring_mode == ColoringMode::ByMicroNode && mesh.micronodes.empty()) {
 		throw std::runtime_error("Cannot export with ByMicroNode coloring: no micronodes available in mesh");
+	}
+
+	std::vector<Index> cluster_to_macro;
+	if (coloring_mode == ColoringMode::ByMacroNode) {
+		if (mesh.macronodes.empty() || mesh.micronodes.empty() || mesh.clusters.empty()) {
+			throw std::runtime_error("Cannot export with ByMacroNode coloring: no hierarchy available in mesh");
+		}
+
+		const Index UNASSIGNED = std::numeric_limits<Index>::max();
+		std::vector<Index> micronode_to_macro(mesh.micronodes.size(), UNASSIGNED);
+		for (Index macro_id = 0; macro_id < mesh.macronodes.size(); ++macro_id) {
+			for (Index micronode_id : mesh.macronodes[macro_id].micronode_ids) {
+				if (micronode_id >= micronode_to_macro.size() ||
+					micronode_to_macro[micronode_id] != UNASSIGNED) {
+					throw std::runtime_error("Invalid or duplicate micronode in macronode membership");
+				}
+				micronode_to_macro[micronode_id] = macro_id;
+			}
+		}
+
+		cluster_to_macro.assign(mesh.clusters.size(), UNASSIGNED);
+		for (Index micronode_id = 0; micronode_id < mesh.micronodes.size(); ++micronode_id) {
+			const Index macro_id = micronode_to_macro[micronode_id];
+			if (macro_id == UNASSIGNED) {
+				throw std::runtime_error("Micronode is not assigned to a macronode");
+			}
+			for (Index cluster_id : mesh.micronodes[micronode_id].cluster_ids) {
+				if (cluster_id >= cluster_to_macro.size() ||
+					cluster_to_macro[cluster_id] != UNASSIGNED) {
+					throw std::runtime_error("Invalid or duplicate cluster in micronode membership");
+				}
+				cluster_to_macro[cluster_id] = macro_id;
+			}
+		}
+		if (std::find(cluster_to_macro.begin(), cluster_to_macro.end(), UNASSIGNED) != cluster_to_macro.end()) {
+			throw std::runtime_error("Cluster is not assigned to a macronode");
+		}
 	}
 
 	bool has_colors = (coloring_mode != ColoringMode::None);
@@ -167,6 +205,35 @@ void export_ply(const MappedMesh& mesh,
 				}
 			}
 		}
+	} else if (coloring_mode == ColoringMode::ByMacroNode) {
+		for (Index cluster_id = 0; cluster_id < mesh.clusters.size(); ++cluster_id) {
+			const Cluster& cluster = mesh.clusters[cluster_id];
+			const Index macro_id = cluster_to_macro[cluster_id];
+
+			uint32_t seed = macro_id * 2654435761u;
+			seed ^= seed >> 16;
+			seed *= 0x85ebca6b;
+			seed ^= seed >> 13;
+			uint8_t r = static_cast<uint8_t>((seed >> 0) & 0xFF);
+			uint8_t g = static_cast<uint8_t>((seed >> 8) & 0xFF);
+			uint8_t b = static_cast<uint8_t>((seed >> 16) & 0xFF);
+			r = r / 2 + 128;
+			g = g / 2 + 128;
+			b = b / 2 + 128;
+
+			for (Index tri_idx = cluster.triangle_offset;
+				 tri_idx < cluster.triangle_offset + cluster.triangle_count; ++tri_idx) {
+				const Triangle& tri = mesh.triangles[tri_idx];
+				file << "3";
+				for (int j = 0; j < 3; ++j) {
+					const Wedge& wedge = mesh.wedges[tri.w[j]];
+					file << " " << wedge.p;
+				}
+				file << " " << static_cast<int>(r)
+					 << " " << static_cast<int>(g)
+					 << " " << static_cast<int>(b) << "\n";
+			}
+		}
 	} else {
 		// Iterate all faces for other coloring modes
 		for (Index tri_idx = 0; tri_idx < num_faces; ++tri_idx) {
@@ -219,7 +286,7 @@ void export_ply(const MappedMesh& mesh,
 		std::cout << "Faces colored by micronode (" << mesh.micronodes.size() << " micronodes)" << std::endl;
 		break;
 	case ColoringMode::ByMacroNode:
-		std::cout << "Faces colored by macro-node (placeholder)" << std::endl;
+		std::cout << "Faces colored by macronode (" << mesh.macronodes.size() << " macronodes)" << std::endl;
 		break;
 	case ColoringMode::None:
 		std::cout << "No face coloring" << std::endl;

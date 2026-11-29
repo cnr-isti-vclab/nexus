@@ -2,6 +2,7 @@
 #include "spatial_sort.h"
 #include "adjacency.h"
 #include "clustering.h"
+#include "macro_clustering.h"
 #include "micro_clustering.h"
 #include "json.hpp"
 #include <fstream>
@@ -883,6 +884,7 @@ void MeshHierarchy::build_hierarchy(const BuildParameters& params) {
 
 		//split each cluster in N clusters and create a micronode
 		nx::split_initial_clusters(mesh, max_triangles);
+		mesh.macronodes = create_macronodes_metis(mesh, params.macro_node_faces);
 
 		// Reparametrize all clusters after initial split
 		reparametrize_initial_clusters(mesh, materials);
@@ -914,6 +916,7 @@ void MeshHierarchy::build_hierarchy(const BuildParameters& params) {
 		const std::string level_tag = "level_0";
 		export_ply(mesh, out_dir / (level_tag + "_clusters.ply"), ColoringMode::ByCluster);
 		export_ply(mesh, out_dir / (level_tag + "_nodes.ply"), ColoringMode::ByMicroNode);
+		export_ply(mesh, out_dir / (level_tag + "_macronodes.ply"), ColoringMode::ByMacroNode);
 	}
 	
 	while (true) {
@@ -957,7 +960,7 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	next_mesh.has_normals = mesh.has_normals;
 	next_mesh.has_textures = mesh.has_textures;
 
-	//TODO when implementing macrfonodes, we should use the size of the macronodes
+	//TODO when implementing macronodes, we should use the size of the macronodes
 	//to keep the amount of texture reasonable (on top of this).
 	bool high_triangle_texel_ratio = false;
 	if(mesh.has_textures && !mesh.node_textures.empty() && !mesh.micronodes.empty()) {
@@ -1035,6 +1038,7 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 
 // Returns a vector of MicroNode structures representing the partitions.
 	next_mesh.micronodes = create_micronodes_metis(next_mesh, params.clusters_per_node, params.faces_per_cluster);
+	next_mesh.macronodes = create_macronodes_metis(next_mesh, params.macro_node_faces);
 	if (next_mesh.has_textures) {
 		reparametrize_clusters(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
 	}
@@ -1048,11 +1052,12 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	//TODO make sure normals are empty until we compute them.
 
 	// export to the ply by cluster and by node
-	if(0){
+	if(1){
 		const std::filesystem::path out_dir = std::filesystem::current_path();
 		const std::string level_tag = "level_" + std::to_string(current_level);
 		export_ply(next_mesh, out_dir / (level_tag + "_clusters.ply"), ColoringMode::ByCluster);
 		export_ply(next_mesh, out_dir / (level_tag + "_nodes.ply"), ColoringMode::ByMicroNode);
+		export_ply(next_mesh, out_dir / (level_tag + "_macronodes.ply"), ColoringMode::ByMacroNode);
 	}
 	current_level++;
 }

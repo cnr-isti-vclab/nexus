@@ -17,6 +17,7 @@ set(SOURCES
 	export_nxs.cpp
 	adjacency.cpp
 	clustering.cpp
+	macro_clustering.cpp
 	mesh_hierarchy.cpp
 	micro_clustering.cpp
 	spatial_sort.cpp
@@ -46,6 +47,7 @@ set(HEADERS
 	export_nxs.h
 	adjacency.h
 	clustering.h
+	macro_clustering.h
 	mesh_hierarchy.h
 	micro_clustering.h
 	spatial_sort.h

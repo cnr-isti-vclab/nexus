@@ -1,3 +1,4 @@
+
 #ifndef NX_NODEMESH_H
 #define NX_NODEMESH_H
 
@@ -6,6 +7,10 @@
 #include <unordered_map>
 
 namespace nx {
+
+// NodeMesh is used by nxsbuild as a temporary mesh when merging micronode
+// clusters for simplification and texture reparameterization, then splitting
+// or updating them; the IOBJ exporter also uses it to write meshes and textures.
 
 struct NodeMesh {
 	std::vector<Vector3f> positions;

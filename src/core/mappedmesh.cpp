@@ -3,9 +3,56 @@
 #include <iostream>
 #include <filesystem>
 #include <sstream>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 
 
 namespace nx {
+
+void adjacency_to_csr(const std::vector<std::map<Index, double>>& adjacency,
+					  std::vector<Index>& xadj,
+					  std::vector<Index>& adjncy,
+					  std::vector<Index>& adjwgt) {
+	double max_weight = 0.0;
+	std::size_t edge_count = 0;
+	for (const auto& neighbors : adjacency) {
+		edge_count += neighbors.size();
+		for (const auto& [neighbor, weight] : neighbors) {
+			(void)neighbor;
+			if (!std::isfinite(weight)) {
+				throw std::runtime_error("Adjacency contains a non-finite edge weight");
+			}
+			max_weight = std::max(max_weight, weight);
+		}
+	}
+	if (edge_count > std::numeric_limits<Index>::max()) {
+		throw std::runtime_error("Adjacency exceeds the supported index range");
+	}
+
+	const double scale = max_weight > 0.0 ? 1e6 / max_weight : 1.0;
+	xadj.clear();
+	adjncy.clear();
+	adjwgt.clear();
+	xadj.reserve(adjacency.size() + 1);
+	adjncy.reserve(edge_count);
+	adjwgt.reserve(edge_count);
+	xadj.push_back(0);
+
+	for (const auto& neighbors : adjacency) {
+		for (const auto& [neighbor, weight] : neighbors) {
+			const double nonnegative_weight = std::max(0.0, weight);
+			Index integer_weight = static_cast<Index>(std::lround(nonnegative_weight * scale));
+			if (weight > 0.0 && integer_weight == 0) {
+				integer_weight = 1;
+			}
+			adjncy.push_back(neighbor);
+			adjwgt.push_back(integer_weight);
+		}
+		xadj.push_back(static_cast<Index>(adjncy.size()));
+	}
+}
 
 MappedMesh::MappedMesh() {
 	create(std::filesystem::path(MappedFile::makeTempPath(std::filesystem::current_path().string(), "nxs_cache_")));
@@ -42,6 +89,7 @@ void MappedMesh::close() {
 	triangle_to_cluster.close();
 	node_textures.close();
 	texels.close();
+	cluster_adjacency.clear();
 
 	if(!dir.empty())
 		std::filesystem::remove_all(dir);
@@ -153,6 +201,7 @@ void MappedMesh::loadState(const std::filesystem::path& filepath) {
 	// Clear existing state
 	micronodes.clear();
 	macronodes.clear();
+	cluster_adjacency.clear();
 
 	// Load micronodes
 	if (j.contains("micronodes") && j["micronodes"].is_array()) {

@@ -14,53 +14,14 @@
 #include <queue>
 #include <fstream>
 #include <filesystem>
+#include <stdexcept>
 
 using namespace std;
 namespace nx {
 
 namespace {
 
-// ...existing code...
-// Convert adjacency map to CSR format (weights are doubles here, will be rescaled to int range)
-void adjacency_to_csr(const std::vector<std::map<Index, double>>& adjacency,
-					  std::vector<idx_t>& xadj,
-					  std::vector<idx_t>& adjncy,
-					  std::vector<idx_t>& adjwgt) {
-	xadj.clear();
-	adjncy.clear();
-	adjwgt.clear();
-
-	std::size_t num_nodes = adjacency.size();
-
-	// Find maximum weight to scale into [0 .. 1'000'000]
-	double max_w = 0.0;
-	for (std::size_t i = 0; i < num_nodes; ++i) {
-		for (const auto& kv : adjacency[i]) {
-			double w = kv.second;
-			if (w > max_w) max_w = w;
-		}
-	}
-
-	const double TARGET_MAX = 1e6;
-	double scale = (max_w > 0.0) ? (TARGET_MAX / max_w) : 1.0;
-
-	xadj.reserve(num_nodes + 1);
-	xadj.push_back(0);
-
-	for (std::size_t i = 0; i < num_nodes; ++i) {
-		for (const auto& [neighbor, weight] : adjacency[i]) {
-			adjncy.push_back(static_cast<idx_t>(neighbor));
-			double w = weight;
-			if (w < 0.0) w = 0.0; // clamp negatives to zero (discourage pairing)
-			idx_t iw = static_cast<idx_t>(std::lround(w * scale));
-			adjwgt.push_back(iw);
-		}
-		xadj.push_back(static_cast<idx_t>(adjncy.size()));
-	}
-}
-// ...existing code...
-
-// Build cluster adjacency graph with edge weights based on shared-edge length (shorter -> larger weight)
+// Use the cached cluster graph, weighting vertices by triangle count.
 void build_cluster_graph_weighted(const MappedMesh& mesh,
 								  std::vector<idx_t>& xadj,
 								  std::vector<idx_t>& adjncy,
@@ -68,10 +29,6 @@ void build_cluster_graph_weighted(const MappedMesh& mesh,
 								  std::vector<idx_t>& vwgt) {
 	std::size_t num_clusters = mesh.clusters.size();
 
-	// Use double weights and accumulate per directed pair
-	std::vector<std::map<Index, double>> adjacency(num_clusters);
-
-	// Prepare vertex weights: number of triangles per cluster
 	vwgt.clear();
 	vwgt.reserve(num_clusters);
 	for (std::size_t ci = 0; ci < num_clusters; ++ci) {
@@ -80,49 +37,13 @@ void build_cluster_graph_weighted(const MappedMesh& mesh,
 		vwgt.push_back(w);
 	}
 
-	const double EPS = 1e-6;
-	for (std::size_t tri_idx = 0; tri_idx < mesh.triangle_to_cluster.size(); ++tri_idx) {
-		Index cluster_id = mesh.triangle_to_cluster[tri_idx];
-		const FaceAdjacency& adj = mesh.adjacency[tri_idx];
-
-		const Triangle &tri = mesh.triangles[tri_idx];
-
-		for (int corner = 0; corner < 3; ++corner) {
-			Index neighbor_tri = adj.opp[corner];
-			if (neighbor_tri != std::numeric_limits<Index>::max()) {
-				Index neighbor_cluster = mesh.triangle_to_cluster[neighbor_tri];
-				if (neighbor_cluster != cluster_id) {
-					// Compute distance between cluster centers (shorter -> larger contribution)
-					const Cluster& ca = mesh.clusters[cluster_id];
-					const Cluster& cb = mesh.clusters[neighbor_cluster];
-					double dx = static_cast<double>(ca.center.x) - static_cast<double>(cb.center.x);
-					double dy = static_cast<double>(ca.center.y) - static_cast<double>(cb.center.y);
-					double dz = static_cast<double>(ca.center.z) - static_cast<double>(cb.center.z);
-					double dist = std::sqrt(dx*dx + dy*dy + dz*dz);
-					double contrib = 1.0 / (dist + EPS);
-					//double contrib = 1;
-					adjacency[cluster_id][neighbor_cluster] += contrib;
-				}
-			}
-		}
-	}
-	for(size_t i = 0; i < mesh.clusters.size(); i++) {
-
-	}
-
-	// set the weight to minimal to ensure the cluster won't be picked together.
-	for(const MicroNode &m: mesh.micronodes) {
-		auto &clusters = m.cluster_ids;
-		for(Index cluster: clusters) {
-			for(auto& [id, weight]: adjacency[cluster]) {
-				if(std::find(m.cluster_ids.begin(), m.cluster_ids.end(), id) != m.cluster_ids.end())
-					weight /= 1;
-			}
-		}
-	}
-
-	// Convert to CSR format (rescaled to integer range)
-	adjacency_to_csr(adjacency, xadj, adjncy, adjwgt);
+	std::vector<Index> csr_xadj;
+	std::vector<Index> csr_adjncy;
+	std::vector<Index> csr_adjwgt;
+	adjacency_to_csr(mesh.cluster_adjacency, csr_xadj, csr_adjncy, csr_adjwgt);
+	xadj.assign(csr_xadj.begin(), csr_xadj.end());
+	adjncy.assign(csr_adjncy.begin(), csr_adjncy.end());
+	adjwgt.assign(csr_adjwgt.begin(), csr_adjwgt.end());
 }
 
 // Build MicroNode objects from partition and mesh
@@ -248,7 +169,56 @@ std::vector<idx_t> partition_graph_metis(
 } // anonymous namespace
 
 
-std::vector<MicroNode> create_micronodes_metis(const MappedMesh& mesh,
+void ensure_cluster_adjacency(MappedMesh& mesh) {
+	const std::size_t num_clusters = mesh.clusters.size();
+	if (mesh.cluster_adjacency.size() == num_clusters) {
+		return;
+	}
+	if (mesh.triangle_to_cluster.size() != mesh.triangles.size() ||
+		mesh.adjacency.size() != mesh.triangles.size()) {
+		throw std::runtime_error("Cannot build cluster adjacency: triangle mappings or adjacency are incomplete");
+	}
+
+	std::vector<std::map<Index, double>> adjacency(num_clusters);
+	const double EPS = 1e-6;
+	const Index BORDER = std::numeric_limits<Index>::max();
+	for (std::size_t tri_idx = 0; tri_idx < mesh.triangles.size(); ++tri_idx) {
+		const Index cluster_id = mesh.triangle_to_cluster[tri_idx];
+		if (cluster_id >= num_clusters) {
+			throw std::runtime_error("Triangle references an invalid cluster");
+		}
+
+		const FaceAdjacency& face_adjacency = mesh.adjacency[tri_idx];
+		for (int corner = 0; corner < 3; ++corner) {
+			const Index neighbor_triangle = face_adjacency.opp[corner];
+			if (neighbor_triangle == BORDER) {
+				continue;
+			}
+			if (neighbor_triangle >= mesh.triangle_to_cluster.size()) {
+				throw std::runtime_error("Triangle adjacency references an invalid triangle");
+			}
+
+			const Index neighbor_cluster = mesh.triangle_to_cluster[neighbor_triangle];
+			if (neighbor_cluster >= num_clusters) {
+				throw std::runtime_error("Adjacent triangle references an invalid cluster");
+			}
+			if (neighbor_cluster == cluster_id) {
+				continue;
+			}
+
+			const Cluster& a = mesh.clusters[cluster_id];
+			const Cluster& b = mesh.clusters[neighbor_cluster];
+			const double dx = static_cast<double>(a.center.x) - b.center.x;
+			const double dy = static_cast<double>(a.center.y) - b.center.y;
+			const double dz = static_cast<double>(a.center.z) - b.center.z;
+			const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+			adjacency[cluster_id][neighbor_cluster] += 1.0 / (distance + EPS);
+		}
+	}
+	mesh.cluster_adjacency = std::move(adjacency);
+}
+
+std::vector<MicroNode> create_micronodes_metis(MappedMesh& mesh,
 											   std::size_t clusters_per_micronode,
 											   std::size_t triangles_per_cluster) {
 	nx::debug << "\n=== Building micronodes ===" << std::endl;
@@ -257,6 +227,10 @@ std::vector<MicroNode> create_micronodes_metis(const MappedMesh& mesh,
 	if (num_clusters == 0) {
 		throw std::runtime_error("Error: No clusters to partition into micronodes");
 	}
+	if (clusters_per_micronode == 0) {
+		throw std::invalid_argument("clusters_per_micronode must be greater than zero");
+	}
+	ensure_cluster_adjacency(mesh);
 
 	// Estimate number of micronodes
 	std::size_t num_micronodes = (num_clusters + clusters_per_micronode - 1) / clusters_per_micronode;
