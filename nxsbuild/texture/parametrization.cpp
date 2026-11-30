@@ -123,8 +123,9 @@ inline int closest_power_of_two(double value) {
 
 int estimate_initial_tex_res(const MappedMesh& mesh,
 		const std::vector<Material>& materials,
-		const TextureCache& texture_cache) {
-	assert(mesh.micronodes.size() > 0);
+		const TextureCache& texture_cache,
+		std::size_t node_count) {
+	assert(node_count > 0);
 	assert(mesh.triangles.size() > 0);
 	assert(mesh.wedges.size() > 0);
 	assert(mesh.texcoords.size() > 0);
@@ -166,8 +167,8 @@ int estimate_initial_tex_res(const MappedMesh& mesh,
 	assert(texture_pixels > 0);
 
 	const double used_pixels = total_textured_uv_area * static_cast<double>(texture_pixels);
-	const double pixels_per_micronode = used_pixels / static_cast<double>(mesh.micronodes.size());
-	const double target_res = std::sqrt(std::max(1.0, pixels_per_micronode));
+	const double pixels_per_node = used_pixels / static_cast<double>(node_count);
+	const double target_res = std::sqrt(std::max(1.0, pixels_per_node));
 	const int tex_res = closest_power_of_two(target_res);
 	assert(tex_res > 0);
 	return tex_res;
@@ -175,14 +176,10 @@ int estimate_initial_tex_res(const MappedMesh& mesh,
 
 std::vector<std::pair<Index, Index>> collect_source_clusters_for_projection(const MappedMesh& mesh,
 															 const MappedMesh& next_mesh,
-															 const MicroNode& destination_micronode,
-															 Index destination_micro_id,
-															 const std::vector<Material>& materials) {
-	(void)destination_micro_id;
-	(void)materials;
+															 const std::vector<Index>& destination_cluster_ids) {
 
 	std::vector<Index> parent_ids;
-	for(Index cluster_id: destination_micronode.cluster_ids) {
+	for(Index cluster_id: destination_cluster_ids) {
 		assert(cluster_id < next_mesh.clusters.size());
 		Index parent_id = next_mesh.clusters[cluster_id].node;
 		assert(parent_id != NONE);
@@ -203,6 +200,67 @@ std::vector<std::pair<Index, Index>> collect_source_clusters_for_projection(cons
 	}
 	assert(source_clusters.size() > 0);
 
+	return source_clusters;
+}
+
+std::vector<Index> build_micro_to_macro_map(const MappedMesh& mesh) {
+	std::vector<Index> micro_to_macro(mesh.micronodes.size(), NONE);
+	for(Index macro_id = 0; macro_id < mesh.macronodes.size(); ++macro_id) {
+		const MacroNode& macronode = mesh.macronodes[macro_id];
+		if(macronode.id != macro_id)
+			throw std::runtime_error("Macronode IDs are not in index order");
+		for(Index micro_id: macronode.micronode_ids) {
+			if(micro_id >= micro_to_macro.size() || micro_to_macro[micro_id] != NONE)
+				throw std::runtime_error("Invalid or duplicate micronode in macronode membership");
+			micro_to_macro[micro_id] = macro_id;
+		}
+	}
+	for(Index macro_id: micro_to_macro) {
+		if(macro_id == NONE)
+			throw std::runtime_error("A micronode is not assigned to a macronode");
+	}
+	return micro_to_macro;
+}
+
+std::vector<std::pair<Index, Index>> collect_source_clusters_for_projection_macronode(
+	const MappedMesh& mesh,
+	const MappedMesh& next_mesh,
+	const std::vector<Index>& destination_cluster_ids,
+	const std::vector<Index>& source_micro_to_macro) {
+	std::vector<Index> parent_macro_ids;
+	for(Index cluster_id: destination_cluster_ids) {
+		if(cluster_id >= next_mesh.clusters.size())
+			throw std::runtime_error("Destination cluster index is out of range");
+		const Index parent_micro_id = next_mesh.clusters[cluster_id].node;
+		if(parent_micro_id == NONE || parent_micro_id >= source_micro_to_macro.size())
+			throw std::runtime_error("Destination cluster has no valid parent micronode");
+		const Index parent_macro_id = source_micro_to_macro[parent_micro_id];
+		if(parent_macro_id == NONE)
+			throw std::runtime_error("Parent micronode has no macronode");
+		parent_macro_ids.push_back(parent_macro_id);
+	}
+	std::sort(parent_macro_ids.begin(), parent_macro_ids.end());
+	parent_macro_ids.erase(std::unique(parent_macro_ids.begin(), parent_macro_ids.end()), parent_macro_ids.end());
+	if(parent_macro_ids.empty())
+		throw std::runtime_error("Macronode has no source parents for texture projection");
+
+	std::vector<std::pair<Index, Index>> source_clusters;
+	for(Index parent_macro_id: parent_macro_ids) {
+		if(parent_macro_id >= mesh.macronodes.size())
+			throw std::runtime_error("Parent macronode index is out of range");
+		const MacroNode& source_macronode = mesh.macronodes[parent_macro_id];
+		for(Index micro_id: source_macronode.micronode_ids) {
+			if(micro_id >= mesh.micronodes.size())
+				throw std::runtime_error("Source macronode contains an invalid micronode");
+			for(Index source_cluster_id: mesh.micronodes[micro_id].cluster_ids) {
+				if(source_cluster_id >= mesh.clusters.size())
+					throw std::runtime_error("Source micronode contains an invalid cluster");
+				source_clusters.push_back({parent_macro_id, source_cluster_id});
+			}
+		}
+	}
+	if(source_clusters.empty())
+		throw std::runtime_error("Macronodes have no source clusters for texture projection");
 	return source_clusters;
 }
 
@@ -404,8 +462,39 @@ void open_temp_reparam_buffers(std::size_t max_entries,
 	temp_texcoords.resize(0);
 }
 
-void rewrite_micronode_wedges_and_texcoords(MappedMesh& mesh,
-									const MicroNode& micronode,
+std::vector<Index> node_cluster_ids(const MappedMesh& mesh, Index node_id, bool macronodes) {
+	if(!macronodes) {
+		if(node_id >= mesh.micronodes.size())
+			throw std::runtime_error("Micronode index is out of range");
+		return mesh.micronodes[node_id].cluster_ids;
+	}
+	if(node_id >= mesh.macronodes.size())
+		throw std::runtime_error("Macronode index is out of range");
+
+	std::vector<Index> cluster_ids;
+	for(Index micro_id: mesh.macronodes[node_id].micronode_ids) {
+		if(micro_id >= mesh.micronodes.size())
+			throw std::runtime_error("Macronode contains an invalid micronode");
+		const std::vector<Index>& micro_clusters = mesh.micronodes[micro_id].cluster_ids;
+		cluster_ids.insert(cluster_ids.end(), micro_clusters.begin(), micro_clusters.end());
+	}
+	if(cluster_ids.empty())
+		throw std::runtime_error("Macronode contains no clusters");
+	return cluster_ids;
+}
+
+NodeMesh merge_node_clusters(const MappedMesh& mesh, Index node_id, bool macronodes) {
+	if(macronodes)
+		return merge_macronode_clusters(mesh, mesh.macronodes[node_id]);
+	return merge_micronode_clusters(mesh, mesh.micronodes[node_id]);
+}
+
+float& node_error(MappedMesh& mesh, Index node_id, bool macronodes) {
+	return macronodes ? mesh.macronodes[node_id].error : mesh.micronodes[node_id].error;
+}
+
+void rewrite_node_wedges_and_texcoords(MappedMesh& mesh,
+									const std::vector<Index>& cluster_ids,
 									const NodeMesh& remapped_mesh,
 									MappedArray<Wedge>& temp_wedges,
 									MappedArray<Vector2f>& temp_texcoords) {
@@ -430,7 +519,7 @@ void rewrite_micronode_wedges_and_texcoords(MappedMesh& mesh,
 
 	//we know the order of the triangles in remapped_mesh is consistent with the clusters ordering.
 	std::size_t count = 0;
-	for(Index cluster_id: micronode.cluster_ids) {
+	for(Index cluster_id: cluster_ids) {
 		const Cluster& cluster = mesh.clusters[cluster_id];
 		Index start = cluster.triangle_offset;
 		Index end = cluster.triangle_offset + cluster.triangle_count;
@@ -467,6 +556,148 @@ void finalize_reparam_buffers(MappedMesh& mesh,
 		assert(w.t < mesh.texcoords.size());
 		assert(w.n < mesh.normals.size());
 	}
+}
+
+void reparametrize_initial_nodes(MappedMesh& mesh,
+								std::vector<Material>& materials,
+								bool macronodes) {
+	if(!mesh.has_textures)
+		return;
+
+	const std::size_t node_count = macronodes ? mesh.macronodes.size() : mesh.micronodes.size();
+	if(node_count == 0)
+		throw std::runtime_error("Cannot reparametrize textures: no hierarchy nodes are available");
+
+	ParametrizationOptions options;
+	TextureCache texture_cache(mesh.dir.string());
+	texture_cache.initFromMaterials(materials);
+
+	std::vector<Material::TextureSlot> active_slots{Material::TextureSlot::BaseColor};
+	for(size_t i = 1; i < Material::kTextureSlotCount; ++i) {
+		const auto slot = static_cast<Material::TextureSlot>(i);
+		if(has_slot_in_materials(materials, slot))
+			active_slots.push_back(slot);
+	}
+
+	const int tex_res = estimate_initial_tex_res(mesh, materials, texture_cache, node_count);
+	options.resolution = static_cast<uint32_t>(tex_res);
+	const int components = static_cast<int>(active_slots.size()) * 3;
+	mesh.allocate_node_textures_and_texels(node_count, tex_res, components);
+
+	MappedArray<Wedge> temp_wedges;
+	MappedArray<Vector2f> temp_texcoords;
+	const std::size_t max_entries = static_cast<std::size_t>(mesh.triangles.size()) * 3;
+	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
+
+	dp::thread_pool pool;
+	for(Index node_id = 0; node_id < node_count; ++node_id) {
+		pool.enqueue_detach([&mesh, &temp_wedges, &temp_texcoords, &materials, &texture_cache,
+							 &active_slots, options, tex_res, macronodes](Index node_id) {
+			const std::vector<Index> cluster_ids = node_cluster_ids(mesh, node_id, macronodes);
+			NodeMesh merged = merge_node_clusters(mesh, node_id, macronodes);
+			NodeMesh original = merged;
+			merged.tilemap.width = merged.tilemap.height = tex_res;
+			for(Material::TextureSlot slot: active_slots)
+				merged.tilemap.addSlot(slot);
+
+			create_parametrization(merged, options);
+			rasterize_initial(texture_cache, materials, original, merged, tex_res);
+			node_error(mesh, node_id, macronodes) *=
+				std::sqrt(2.0f * static_cast<float>(merged.triangles.size()) /
+						  static_cast<float>(tex_res * tex_res));
+
+			std::lock_guard<std::mutex> lock(mesh.lock);
+			NodeTexture& node_texture = mesh.node_textures[node_id];
+			uint8_t* dst = mesh.texels.data() + node_texture.offset;
+			std::memcpy(dst, merged.tilemap.texels.data(), merged.tilemap.texels.size());
+			rewrite_node_wedges_and_texcoords(mesh, cluster_ids, merged, temp_wedges, temp_texcoords);
+		}, node_id);
+	}
+	pool.wait_for_tasks();
+
+	finalize_reparam_buffers(mesh, temp_wedges, temp_texcoords);
+}
+
+void reparametrize_next_nodes(MappedMesh& mesh,
+							MappedMesh& next_mesh,
+							const std::vector<Material::TextureSlot>& active_slots,
+							const std::vector<Material>& materials,
+							bool halve_tex_res,
+							bool macronodes) {
+	if(!next_mesh.has_textures || active_slots.empty())
+		return;
+
+	const std::size_t source_node_count = macronodes ? mesh.macronodes.size() : mesh.micronodes.size();
+	const std::size_t destination_node_count =
+		macronodes ? next_mesh.macronodes.size() : next_mesh.micronodes.size();
+	if(source_node_count == 0 || destination_node_count == 0)
+		throw std::runtime_error("Cannot reparametrize textures: no hierarchy nodes are available");
+	if(mesh.node_textures.size() != source_node_count)
+		throw std::runtime_error("Texture node grouping does not match the selected export mode; rebuild the hierarchy");
+	if(mesh.node_textures[0].width <= 0)
+		throw std::runtime_error("Source node texture has an invalid resolution");
+
+	const int previous_tex_res = mesh.node_textures[0].width;
+	const int tex_res = halve_tex_res ? std::max(1, previous_tex_res / 2) : previous_tex_res;
+	std::cout << "Tex res: " << tex_res << std::endl;
+
+	ParametrizationOptions options;
+	options.resolution = static_cast<uint32_t>(tex_res);
+	const int components = static_cast<int>(active_slots.size()) * 3;
+	next_mesh.allocate_node_textures_and_texels(destination_node_count, tex_res, components);
+
+	std::vector<Index> source_micro_to_macro;
+	if(macronodes)
+		source_micro_to_macro = build_micro_to_macro_map(mesh);
+
+	MappedArray<Wedge> temp_wedges;
+	MappedArray<Vector2f> temp_texcoords;
+	const std::size_t max_entries = static_cast<std::size_t>(next_mesh.triangles.size()) * 3;
+	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
+
+	std::mutex write_lock;
+	dp::thread_pool pool;
+	for(Index node_id = 0; node_id < destination_node_count; ++node_id) {
+		pool.enqueue_detach([&mesh, &next_mesh, &temp_wedges, &temp_texcoords, &write_lock,
+							 &active_slots, &materials, &source_micro_to_macro, options, tex_res,
+							 macronodes](Index node_id) {
+			const std::vector<Index> cluster_ids = node_cluster_ids(next_mesh, node_id, macronodes);
+			const std::vector<std::pair<Index, Index>> source_clusters = macronodes
+				? collect_source_clusters_for_projection_macronode(
+					mesh, next_mesh, cluster_ids, source_micro_to_macro)
+				: collect_source_clusters_for_projection(mesh, next_mesh, cluster_ids);
+
+			NodeMesh destination = merge_node_clusters(next_mesh, node_id, macronodes);
+			node_error(next_mesh, node_id, macronodes) *=
+				std::sqrt(2.0f * static_cast<float>(destination.triangles.size()) /
+						  static_cast<float>(tex_res * tex_res));
+			destination.tilemap.width = tex_res;
+			destination.tilemap.height = tex_res;
+			destination.tilemap.texture_slots.clear();
+			for(Material::TextureSlot slot: active_slots)
+				destination.tilemap.addSlot(slot);
+
+			create_parametrization(destination, options);
+			std::vector<uint8_t> raster_mask =
+				rasterize_projected(mesh, source_clusters, destination, active_slots, tex_res);
+			pushPullFillUnwrittenPixels(tex_res, tex_res, destination.tilemap.texels, raster_mask, materials);
+
+			std::lock_guard<std::mutex> lock(write_lock);
+			NodeTexture& node_texture = next_mesh.node_textures[node_id];
+			if(next_mesh.texels.size() < node_texture.offset + destination.tilemap.texels.size())
+				throw std::runtime_error("Destination texture buffer is too small");
+			uint8_t* dst = next_mesh.texels.data() + node_texture.offset;
+			std::memcpy(dst, destination.tilemap.texels.data(), destination.tilemap.texels.size());
+			rewrite_node_wedges_and_texcoords(next_mesh, cluster_ids, destination, temp_wedges, temp_texcoords);
+		}, node_id);
+	}
+	pool.wait_for_tasks();
+
+	for(size_t i = 0; i < temp_wedges.size(); ++i) {
+		if(temp_wedges[i].t >= temp_texcoords.size())
+			throw std::runtime_error("Reparametrized wedge references an invalid texture coordinate");
+	}
+	finalize_reparam_buffers(next_mesh, temp_wedges, temp_texcoords);
 }
 
 } // namespace
@@ -674,70 +905,11 @@ void rasterize_initial(TextureCache& texture_cache, const std::vector<Material>&
 //Having multiple threads is good but we might want to ensure the same order.
 
 void reparametrize_initial_clusters(MappedMesh& mesh, std::vector<Material> &materials) {
+	reparametrize_initial_nodes(mesh, materials, false);
+}
 
-	if(!mesh.has_textures)
-		return;
-
-	ParametrizationOptions options;
-	TextureCache texture_cache(mesh.dir.string());
-	texture_cache.initFromMaterials(materials);
-
-	std::vector<Material::TextureSlot> active_slots;
-	active_slots.push_back(Material::TextureSlot::BaseColor);
-	for (size_t i = 1; i < Material::kTextureSlotCount; ++i) {
-		auto slot = static_cast<Material::TextureSlot>(i);
-		if (has_slot_in_materials(materials, slot)) {
-			active_slots.push_back(slot);
-		}
-	}
-
-	const int tex_res = estimate_initial_tex_res(mesh, materials, texture_cache);
-	options.resolution = static_cast<uint32_t>(tex_res);
-	const int components = static_cast<int>(active_slots.size()) * 3;
-
-	mesh.allocate_node_textures_and_texels(tex_res, components);
-
-	MappedArray<Wedge> temp_wedges;
-	MappedArray<Vector2f> temp_texcoords;
-	std::size_t max_entries = static_cast<std::size_t>(mesh.triangles.size()) * 3;
-	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
-
-	dp::thread_pool pool;
-
-	mesh.node_textures.resize(mesh.micronodes.size());
-	for (Index micro_id = 0; micro_id < mesh.micronodes.size(); micro_id++) {
-		pool.enqueue_detach([&mesh, &temp_wedges, &temp_texcoords, &materials, &texture_cache, &active_slots, options, tex_res, components](Index micro_id) {
-			MicroNode& micronode = mesh.micronodes[micro_id];
-			NodeMesh merged = merge_micronode_clusters(mesh, micronode);
-			NodeMesh original = merged;
-			merged.tilemap.width = merged.tilemap.height = tex_res;
-			for(Material::TextureSlot slot: active_slots)
-				merged.tilemap.addSlot(slot);
-
-			// Reparametrize merged mesh in-place.
-			create_parametrization(merged, options);
-
-			rasterize_initial(texture_cache, materials, original, merged, tex_res);
-			//export_iobj(merged, materials, "merged_" + std::to_string(micro_id) + ".obj");
-
-			{
-				std::lock_guard<std::mutex> lock(mesh.lock);
-
-				NodeTexture &node_texture = mesh.node_textures[micro_id];
-				uint8_t* dst = mesh.texels.data() + node_texture.offset;
-				std::memcpy(dst, merged.tilemap.texels.data(), merged.tilemap.texels.size());
-
-				rewrite_micronode_wedges_and_texcoords(mesh,
-					micronode,
-					merged,
-					temp_wedges,
-					temp_texcoords);
-			}
-		}, micro_id);
-	}
-	pool.wait_for_tasks();
-
-	finalize_reparam_buffers(mesh, temp_wedges, temp_texcoords);
+void reparametrize_initial_macronodes(MappedMesh& mesh, std::vector<Material>& materials) {
+	reparametrize_initial_nodes(mesh, materials, true);
 }
 
 void reparametrize_clusters(MappedMesh& mesh,
@@ -745,89 +917,15 @@ void reparametrize_clusters(MappedMesh& mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,
 	bool halve_tex_res) {
-	if(!next_mesh.has_textures)
-		return;
-	if(active_slots.empty())
-		return;
+	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, false);
+}
 
-	ParametrizationOptions options;
-	const int previous_tex_res = mesh.node_textures[0].width;
-	assert(previous_tex_res > 0);
-	int tex_res = halve_tex_res ? std::max(1, previous_tex_res / 2) : previous_tex_res;
-
-	std::cout << "Tex res: " << tex_res << std::endl;
-	options.resolution = static_cast<uint32_t>(tex_res);
-	const int components = static_cast<int>(active_slots.size()) * 3;
-
-	next_mesh.allocate_node_textures_and_texels(tex_res, components);
-
-	MappedArray<Wedge> temp_wedges;
-	MappedArray<Vector2f> temp_texcoords;
-	std::size_t max_entries = static_cast<std::size_t>(next_mesh.triangles.size()) * 3;
-	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
-
-	std::mutex write_lock;
-	dp::thread_pool pool;
-
-	for(Index micro_id = 0; micro_id < next_mesh.micronodes.size(); micro_id++) {
-		pool.enqueue_detach([&mesh, &next_mesh, &temp_wedges, &temp_texcoords, &write_lock, &active_slots, &materials, options, tex_res, components](Index micro_id) {
-			MicroNode& destination_micronode = next_mesh.micronodes[micro_id];
-
-			std::vector<std::pair<Index, Index>> source_clusters = collect_source_clusters_for_projection(
-				mesh, next_mesh, destination_micronode, micro_id, materials);
-
-			NodeMesh destination = merge_micronode_clusters(next_mesh, destination_micronode);
-			destination_micronode.error *= sqrt(2.0f*destination.triangles.size()/float(tex_res*tex_res));
-			TileMap &tilemap = destination.tilemap;
-			tilemap.width = tex_res;
-			tilemap.height = tex_res;
-			tilemap.texture_slots.clear();
-			for(Material::TextureSlot slot: active_slots)
-				tilemap.addSlot(slot);
-
-			create_parametrization(destination, options);
-
-			std::vector<uint8_t> raster_mask = rasterize_projected(mesh, source_clusters, destination, active_slots, tex_res);
-			pushPullFillUnwrittenPixels(tex_res, tex_res, destination.tilemap.texels, raster_mask, materials);
-
-			//export_iobj(destination, materials, "projected_cluster_" + std::to_string(micro_id) + ".obj");
-
-			{
-				std::lock_guard<std::mutex> lock(write_lock);
-
-				NodeTexture& node_texture = next_mesh.node_textures[micro_id];
-				assert(next_mesh.texels.size() >= node_texture.offset + destination.tilemap.texels.size());
-				uint8_t* dst = next_mesh.texels.data() + node_texture.offset;
-				std::memcpy(dst, destination.tilemap.texels.data(), destination.tilemap.texels.size());
-
-				rewrite_micronode_wedges_and_texcoords(next_mesh,
-					destination_micronode,
-					destination,
-					temp_wedges,
-					temp_texcoords);
-
-				for(size_t i = 0; i < temp_wedges.size(); i++) {
-					Wedge &w = temp_wedges[i];
-					assert(w.p < next_mesh.positions.size());
-					assert(w.t < temp_texcoords.size());
-					assert(w.n < next_mesh.normals.size());
-				}
-			}
-		}, micro_id);
-	}
-	pool.wait_for_tasks();
-
-	for(size_t i = 0; i < temp_wedges.size(); i++) {
-		Wedge &w = temp_wedges[i];
-		assert(w.t < temp_texcoords.size());
-	}
-
-	finalize_reparam_buffers(next_mesh, temp_wedges, temp_texcoords);
-
-	for(size_t i = 0; i < next_mesh.wedges.size(); i++) {
-		Wedge &w = next_mesh.wedges[i];
-		assert(w.t < next_mesh.texcoords.size());
-	}
+void reparametrize_macronodes(MappedMesh& mesh,
+	MappedMesh& next_mesh,
+	const std::vector<Material::TextureSlot>& active_slots,
+	const std::vector<Material>& materials,
+	bool halve_tex_res) {
+	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, true);
 }
 
 

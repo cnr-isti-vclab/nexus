@@ -36,7 +36,13 @@ bool create_parametrization(NodeMesh& mesh,
 
 void rasterize_initial(TextureCache& texture_cache, const std::vector<Material>& materials, NodeMesh &source, NodeMesh &destination, int tex_res);
 void reparametrize_initial_clusters(MappedMesh& mesh, std::vector<Material> &materials);
+void reparametrize_initial_macronodes(MappedMesh& mesh, std::vector<Material> &materials);
 void reparametrize_clusters(MappedMesh& mesh,
+	MappedMesh& next_mesh,
+	const std::vector<Material::TextureSlot>& active_slots,
+	const std::vector<Material>& materials,
+	bool halve_tex_res);
+void reparametrize_macronodes(MappedMesh& mesh,
 	MappedMesh& next_mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,

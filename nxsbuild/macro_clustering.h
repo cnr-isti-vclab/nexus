@@ -15,6 +15,10 @@ std::vector<MacroNode> create_macronodes_metis(
 	MappedMesh& mesh,
 	std::size_t faces_per_macronode);
 
+void update_macronode_errors(
+	std::vector<MacroNode>& macronodes,
+	const std::vector<MicroNode>& micronodes);
+
 } // namespace nx
 
 #endif // NX_MACRO_CLUSTERING_H

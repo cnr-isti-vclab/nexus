@@ -20,11 +20,24 @@ namespace nx {
 
 namespace {
 
+void report_progress(const char* task, std::size_t completed, std::size_t total) {
+	if (total == 0) return;
+
+	const std::size_t interval = total / 10 + (total % 10 != 0);
+	if (completed != total && completed % interval != 0) return;
+
+	const unsigned int percentage =
+		static_cast<unsigned int>(100.0 * static_cast<double>(completed) / static_cast<double>(total));
+	nx::log << task << ": " << percentage << "% (" << completed << "/" << total << ")"
+			<< std::endl;
+}
+
 std::vector<Vector3f> compute_triangle_centroids(const MappedMesh& mesh) {
 	std::size_t triangle_count = mesh.triangles.size();
 	std::vector<Vector3f> centroids(triangle_count);
 	for (std::size_t i = 0; i < triangle_count; ++i) {
 		centroids[i] = compute_triangle_centroid(mesh.positions, mesh.wedges, mesh.triangles[i]);
+		report_progress("Computing triangle centroids", i + 1, triangle_count);
 	}
 	return centroids;
 }
@@ -59,6 +72,7 @@ void build_triangle_adjacency_graph(const MappedMesh& mesh,
 			}
 		}
 		xadj.push_back(static_cast<idx_t>(adjncy.size()));
+		report_progress("Building triangle adjacency graph", i + 1, num_triangles);
 	}
 	assert(xadj.size() == num_triangles + 1);
 }
@@ -663,8 +677,9 @@ void build_clusters_metis(MappedMesh& mesh, std::size_t max_triangles) {
 	METIS_SetDefaultOptions(options);
 	options[METIS_OPTION_OBJTYPE] = METIS_OBJTYPE_CUT;
 	options[METIS_OPTION_NUMBERING] = 0;
+	options[METIS_OPTION_DBGLVL] = METIS_DBG_COARSEN;
 
-	nx::debug << "Calling METIS_PartGraphKway with " << nvtxs << " vertices, "
+	nx::log << "METIS partitioning " << nvtxs << " triangles into "
 			  << nparts << " partitions..." << std::endl;
 
 	int ret = METIS_PartGraphKway(&nvtxs, &ncon,
@@ -683,6 +698,7 @@ void build_clusters_metis(MappedMesh& mesh, std::size_t max_triangles) {
 	if (ret != METIS_OK) {
 		throw std::runtime_error("METIS_PartGraphKway failed with code " + std::to_string(ret));
 	}
+	nx::log << "METIS partitioning complete." << std::endl;
 
 	// Copy METIS partition result into memory-mapped triangle_to_cluster
 	mesh.triangle_to_cluster.assign_from(part);
@@ -725,12 +741,16 @@ void split_initial_clusters(MappedMesh& mesh, std::size_t max_triangles) {
 	new_clusters.reserve(num_original_clusters * 4);
 	micronodes.reserve(num_original_clusters);
 
+	nx::log << "Splitting clusters into micronodes..." << std::endl;
 	for (std::size_t c = 0; c < num_original_clusters; ++c) {
 		const Cluster& original = mesh.clusters[c];
 		Index tri_offset = original.triangle_offset;
 		Index tri_count = original.triangle_count;
 
-		if (tri_count == 0) continue;
+		if (tri_count == 0) {
+			report_progress("Splitting clusters", c + 1, num_original_clusters);
+			continue;
+		}
 
 		// Collect triangle indices for this cluster
 		std::vector<Index> cluster_triangles(tri_count);
@@ -878,12 +898,14 @@ void split_initial_clusters(MappedMesh& mesh, std::size_t max_triangles) {
 		micronode.centroid = original.center;  // Use original cluster center as initial centroid
 		micronode.center = original.center;
 		micronode.radius = original.radius;
+		micronode.error = 0.0f;
 
 		for (std::size_t p = 0; p < actual_parts; ++p) {
 			micronode.cluster_ids.push_back(first_new_cluster + static_cast<Index>(p));
 		}
 
 		micronodes.push_back(std::move(micronode));
+		report_progress("Splitting clusters", c + 1, num_original_clusters);
 	}
 
 	// Replace clusters and triangle_to_cluster

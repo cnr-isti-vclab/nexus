@@ -879,15 +879,25 @@ void MeshHierarchy::build_hierarchy(const BuildParameters& params) {
 
 	// Use explicit resume flag: when resuming skip initial clustering.
 	if (!params.resume) {
+		nx::log << "Building initial clusters..." << std::endl;
 		nx::build_initial_clusters(mesh, max_triangles*params.clusters_per_node,
 					   params.use_greedy ? nx::ClusteringMethod::Greedy : nx::ClusteringMethod::Metis);
+		nx::log << "Initial clusters: " << mesh.clusters.size() << std::endl;
 
 		//split each cluster in N clusters and create a micronode
 		nx::split_initial_clusters(mesh, max_triangles);
-		mesh.macronodes = create_macronodes_metis(mesh, params.macro_node_faces);
+		nx::log << "Created " << mesh.micronodes.size() << " micronodes." << std::endl;
 
-		// Reparametrize all clusters after initial split
-		reparametrize_initial_clusters(mesh, materials);
+		nx::log << "Creating macronodes..." << std::endl;
+		mesh.macronodes = create_macronodes_metis(mesh, params.macro_node_faces);
+		nx::log << "Created " << mesh.macronodes.size() << " macronodes." << std::endl;
+
+		nx::log << "Reparametrizing initial "
+				<< (params.export_macronodes ? "macronodes..." : "clusters...") << std::endl;
+		if (params.export_macronodes)
+			reparametrize_initial_macronodes(mesh, materials);
+		else
+			reparametrize_initial_clusters(mesh, materials);
 
 		// Save state after initial clustering / reparametrization
 		try {
@@ -960,16 +970,15 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	next_mesh.has_normals = mesh.has_normals;
 	next_mesh.has_textures = mesh.has_textures;
 
-	//TODO when implementing macronodes, we should use the size of the macronodes
-	//to keep the amount of texture reasonable (on top of this).
 	bool high_triangle_texel_ratio = false;
-	if(mesh.has_textures && !mesh.node_textures.empty() && !mesh.micronodes.empty()) {
+	const std::size_t node_count = params.export_macronodes ? mesh.macronodes.size() : mesh.micronodes.size();
+	if(mesh.has_textures && !mesh.node_textures.empty() && node_count > 0) {
 		const int previous_tex_res = mesh.node_textures[0].width;
 		assert(previous_tex_res > 0);
-		const double texels_per_micronode = static_cast<double>(previous_tex_res) * static_cast<double>(previous_tex_res);
-		assert(texels_per_micronode > 0.0);
-		const double triangles_per_micronode = static_cast<double>(mesh.triangles.size()) / static_cast<double>(mesh.micronodes.size());
-		const double triangle_texel_ratio = texels_per_micronode/ triangles_per_micronode;
+		const double texels_per_node = static_cast<double>(previous_tex_res) * static_cast<double>(previous_tex_res);
+		assert(texels_per_node > 0.0);
+		const double triangles_per_node = static_cast<double>(mesh.triangles.size()) / static_cast<double>(node_count);
+		const double triangle_texel_ratio = texels_per_node / triangles_per_node;
 		high_triangle_texel_ratio = triangle_texel_ratio > static_cast<double>(params.triangle_texel_ratio);
 	}
 
@@ -1025,6 +1034,7 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 
 	}
 
+	update_macronode_errors(mesh.macronodes, mesh.micronodes);
 
 	// Recompute adjacency for the next level
 	if (next_mesh.triangles.size() > 0) {
@@ -1040,7 +1050,10 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	next_mesh.micronodes = create_micronodes_metis(next_mesh, params.clusters_per_node, params.faces_per_cluster);
 	next_mesh.macronodes = create_macronodes_metis(next_mesh, params.macro_node_faces);
 	if (next_mesh.has_textures) {
-		reparametrize_clusters(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
+		if (params.export_macronodes)
+			reparametrize_macronodes(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
+		else
+			reparametrize_clusters(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
 	}
 
 	for(size_t i = 0; i < next_mesh.wedges.size(); i++) {

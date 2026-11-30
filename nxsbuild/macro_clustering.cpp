@@ -92,12 +92,15 @@ std::vector<idx_t> partition_graph_metis(const std::vector<idx_t>& xadj,
 std::vector<MacroNode> build_macronodes_from_partition(
 	const MappedMesh& mesh,
 	const std::vector<idx_t>& part) {
+	if (part.size() != mesh.micronodes.size() || part.empty()) {
+		throw std::runtime_error("METIS returned an invalid macronode partition");
+	}
 	const std::size_t num_parts =
 		static_cast<std::size_t>(*std::max_element(part.begin(), part.end())) + 1;
 	std::vector<std::vector<Index>> groups(num_parts);
 	for (Index micronode_id = 0; micronode_id < mesh.micronodes.size(); ++micronode_id) {
 		const idx_t macro_id = part[micronode_id];
-		if (macro_id < 0 || static_cast<std::size_t>(macro_id) >= num_parts) {
+		if (static_cast<std::size_t>(macro_id) >= num_parts) {
 			throw std::runtime_error("METIS returned an invalid macronode assignment");
 		}
 		groups[static_cast<std::size_t>(macro_id)].push_back(micronode_id);
@@ -107,7 +110,7 @@ std::vector<MacroNode> build_macronodes_from_partition(
 	macronodes.reserve(num_parts);
 	for (std::size_t macro_id = 0; macro_id < num_parts; ++macro_id) {
 		if (groups[macro_id].empty()) {
-			throw std::runtime_error("METIS created an empty macronode");
+			continue;
 		}
 
 		MacroNode macronode{};
@@ -148,10 +151,25 @@ std::vector<MacroNode> build_macronodes_from_partition(
 	for (Index i = 0; i < macronodes.size(); ++i) {
 		macronodes[i].id = i;
 	}
+	update_macronode_errors(macronodes, mesh.micronodes);
 	return macronodes;
 }
 
 } // namespace
+
+void update_macronode_errors(
+	std::vector<MacroNode>& macronodes,
+	const std::vector<MicroNode>& micronodes) {
+	for (MacroNode& macronode : macronodes) {
+		macronode.error = 0.0f;
+		for (Index micronode_id : macronode.micronode_ids) {
+			if (micronode_id >= micronodes.size()) {
+				throw std::runtime_error("Macronode contains an invalid micronode index");
+			}
+			macronode.error = std::max(macronode.error, micronodes[micronode_id].error);
+		}
+	}
+}
 
 std::vector<MacroNode> create_macronodes_metis(
 	MappedMesh& mesh,

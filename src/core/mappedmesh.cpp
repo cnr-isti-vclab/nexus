@@ -114,11 +114,11 @@ bool MappedMesh::mapDataFiles(MappedFile::Mode mode) {
 	return true;
 }
 
-// Allocate node textures and texels for micronodes
-void MappedMesh::allocate_node_textures_and_texels(int tex_res, int components) {
-	node_textures.resize(micronodes.size());
+// Allocate node textures and texels for the selected hierarchy node type.
+void MappedMesh::allocate_node_textures_and_texels(std::size_t node_count, int tex_res, int components) {
+	node_textures.resize(node_count);
 	std::size_t total_texels = 0;
-	for(std::size_t i = 0; i < micronodes.size(); ++i) {
+	for(std::size_t i = 0; i < node_count; ++i) {
 		NodeTexture& node_texture = node_textures[i];
 		node_texture.offset = total_texels;
 		node_texture.width = tex_res;
@@ -165,6 +165,7 @@ void MappedMesh::saveState(const std::filesystem::path& filepath) {
 		node_j["centroid"] = {node.centroid.x, node.centroid.y, node.centroid.z};
 		node_j["center"] = {node.center.x, node.center.y, node.center.z};
 		node_j["radius"] = node.radius;
+		node_j["error"] = node.error;
 		j["macronodes"].push_back(node_j);
 	}
 
@@ -229,6 +230,7 @@ void MappedMesh::loadState(const std::filesystem::path& filepath) {
 			node.centroid = {node_j["centroid"][0].get<float>(), node_j["centroid"][1].get<float>(), node_j["centroid"][2].get<float>()};
 			node.center = {node_j["center"][0].get<float>(), node_j["center"][1].get<float>(), node_j["center"][2].get<float>()};
 			node.radius = node_j["radius"].get<float>();
+			node.error = node_j.value("error", 0.0f);
 			macronodes.push_back(node);
 		}
 	}

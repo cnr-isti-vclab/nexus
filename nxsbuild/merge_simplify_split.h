@@ -30,6 +30,9 @@ NodeMesh merge_micronode_clusters_for_simplification(const MappedMesh& mesh,
 NodeMesh merge_micronode_clusters(const MappedMesh& mesh,
 									const MicroNode& micronode);
 
+NodeMesh merge_macronode_clusters(const MappedMesh& mesh,
+									const MacroNode& macronode);
+
 
 // Simplify mesh to target triangle count (respecting locked boundaries)
 float simplify_mesh(NodeMesh &mesh, Index target_triangle_count);

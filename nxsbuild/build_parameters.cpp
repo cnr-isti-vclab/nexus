@@ -55,6 +55,7 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	// Resume option
 	parser.addOption({"resume", "Resume build from existing levels.json in current directory"});
 	parser.addOption({"legacy", "Write version 2 Nexus files with planar vertex data"});
+	parser.addOption({"macronodes", "Export macronodes instead of micronodes to NXS"});
 
 	// Add positional arguments
 	parser.addPositionalArgument("inputs", "Input mesh file(s)", "<input files>");
@@ -181,6 +182,7 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	// Resume flag
 	resume = parser.isSet("resume");
 	legacy = parser.isSet("legacy");
+	export_macronodes = parser.isSet("macronodes");
 
 	if (inputs.isEmpty()) {
 		std::cerr << "Error: no input files specified\n";

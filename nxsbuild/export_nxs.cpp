@@ -30,8 +30,12 @@ For our stub/first version:
 
 namespace nx {
 
-void ExportNxs::export_nxs(MeshHierarchy& hierarchy, const std::string& path, bool writeLegacy) {
+void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
+						   const std::string& path,
+						   bool writeLegacy,
+						   bool writeMacronodes) {
 	legacy = writeLegacy;
+	export_macronodes = writeMacronodes;
 
 	out = fopen(path.c_str(), "wb");
 	if (!out) {
@@ -66,12 +70,35 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy, const std::string& path, bo
 
 
 	level_node_offset.resize(hierarchy.levels.size());
+	level_micronode_to_macronode.clear();
+	level_micronode_to_macronode.resize(hierarchy.levels.size());
 	//count nodes and patchs.
 	for(int level = hierarchy.levels.size()-1; level >= 0; level--) {
 		level_node_offset[level] = header.n_nodes;
 		const MappedMesh &mesh = *hierarchy.levels[level];
-		header.n_nodes += mesh.micronodes.size();
+		const std::size_t node_count = export_macronodes ? mesh.macronodes.size() : mesh.micronodes.size();
+		if(mesh.has_textures && mesh.node_textures.size() != node_count)
+			throw std::runtime_error("ExportNxs: texture data does not match the selected node grouping");
+		header.n_nodes += node_count;
 		header.n_patches += mesh.clusters.size();
+		if(export_macronodes) {
+			std::vector<std::uint32_t>& micro_to_macro = level_micronode_to_macronode[level];
+			micro_to_macro.assign(mesh.micronodes.size(), NONE);
+			for(std::uint32_t macro_id = 0; macro_id < mesh.macronodes.size(); ++macro_id) {
+				const MacroNode& macronode = mesh.macronodes[macro_id];
+				if(macronode.id != macro_id)
+					throw std::runtime_error("ExportNxs: macronode IDs are not in index order");
+				for(std::uint32_t micro_id: macronode.micronode_ids) {
+					if(micro_id >= micro_to_macro.size() || micro_to_macro[micro_id] != NONE)
+						throw std::runtime_error("ExportNxs: invalid or duplicate micronode membership");
+					micro_to_macro[micro_id] = macro_id;
+				}
+			}
+			for(std::uint32_t macro_id: micro_to_macro) {
+				if(macro_id == NONE)
+					throw std::runtime_error("ExportNxs: a micronode is not assigned to a macronode");
+			}
+		}
 	}
 	if(signature.vertex.hasTextures())
 		header.n_textures = header.n_nodes + 1; // +1 sentinel texture entry
@@ -86,8 +113,12 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy, const std::string& path, bo
 	//write the nodes to disk
 	for(int level = hierarchy.levels.size()-1; level >= 0; level--) {
 		MappedMesh &mesh = *hierarchy.levels[level];
-		for(size_t m = 0; m < mesh.micronodes.size(); m++) {
-			exportMicronode(level, static_cast<Index>(m), mesh, out);
+		if(export_macronodes) {
+			for(size_t m = 0; m < mesh.macronodes.size(); m++)
+				exportMacronode(level, static_cast<std::uint32_t>(m), mesh, out);
+		} else {
+			for(size_t m = 0; m < mesh.micronodes.size(); m++)
+				exportMicronode(level, static_cast<std::uint32_t>(m), mesh, out);
 		}
 	}
 
@@ -145,10 +176,10 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy, const std::string& path, bo
 	fclose(out);
 }
 
-std::vector<uint8_t> ExportNxs::encodeBaseColorJpeg(const MappedMesh& mesh, uint32_t micronode_id, int quality) {
+std::vector<uint8_t> ExportNxs::encodeBaseColorJpeg(const MappedMesh& mesh, uint32_t node_id, int quality) {
 	assert(mesh.has_textures);
-	assert(micronode_id < mesh.node_textures.size());
-	const NodeTexture& node_texture = mesh.node_textures[micronode_id];
+	assert(node_id < mesh.node_textures.size());
+	const NodeTexture& node_texture = mesh.node_textures[node_id];
 	assert(node_texture.width > 0 && node_texture.height > 0);
 	if(node_texture.components != 3)
 		throw "nxs old format supports only 1 texture (3 components)";
@@ -242,21 +273,47 @@ void ExportNxs::printDagHierarchy(MeshHierarchy &hierarchy) {
 
 
 void ExportNxs::exportMicronode(int level, std::uint32_t micronode_id, MappedMesh &mesh, FILE *out) {
-	MicroNode &micronode = mesh.micronodes[micronode_id];
+	const MicroNode& micronode = mesh.micronodes[micronode_id];
+	exportNode(level, micronode_id, micronode.cluster_ids, micronode.error,
+			   micronode.center, micronode.radius, mesh, out);
+}
 
+void ExportNxs::exportMacronode(int level, std::uint32_t macronode_id, MappedMesh& mesh, FILE* out) {
+	const MacroNode& macronode = mesh.macronodes[macronode_id];
+	std::vector<std::uint32_t> cluster_ids;
+	for(std::uint32_t micronode_id: macronode.micronode_ids) {
+		if(micronode_id >= mesh.micronodes.size())
+			throw std::runtime_error("ExportNxs: macronode contains an invalid micronode");
+		const MicroNode& micronode = mesh.micronodes[micronode_id];
+		cluster_ids.insert(cluster_ids.end(), micronode.cluster_ids.begin(), micronode.cluster_ids.end());
+	}
+	if(cluster_ids.empty())
+		throw std::runtime_error("ExportNxs: macronode contains no clusters");
+	exportNode(level, macronode_id, cluster_ids, macronode.error,
+			   macronode.center, macronode.radius, mesh, out);
+}
+
+void ExportNxs::exportNode(int level,
+						   std::uint32_t node_id,
+						   const std::vector<std::uint32_t>& cluster_ids,
+						   float error,
+						   const Vector3f& center,
+						   float radius,
+						   MappedMesh& mesh,
+						   FILE* out) {
 	nx::Node node;
 	node.first_patch = patches.size();
 	Index texture_index = NONE;
 	if(mesh.has_textures) {
 		texture_index = static_cast<Index>(textures.size());
 		textures.push_back(Texture());
-		texture_payloads.push_back(encodeBaseColorJpeg(mesh, micronode_id));
+		texture_payloads.push_back(encodeBaseColorJpeg(mesh, node_id));
 	}
 
 	std::map<Index, Index> wedges_ids; //this are the local wedges.
 	size_t n_triangles = 0;
 	int count = 0;
-	for(Index c: micronode.cluster_ids) {
+	for(std::uint32_t c: cluster_ids) {
 		const Cluster &cluster = mesh.clusters[c];
 		n_triangles += cluster.triangle_count;
 		size_t end = cluster.triangle_offset + cluster.triangle_count;
@@ -331,15 +388,25 @@ void ExportNxs::exportMicronode(int level, std::uint32_t micronode_id, MappedMes
 
 	uint16_t *triangles = reinterpret_cast<uint16_t *>(buffer.data() + vertex_bytes);
 	int tri_count = 0;
-	for(Index c = 0; c < micronode.cluster_ids.size(); c++) {
-		const Cluster &cluster = mesh.clusters[micronode.cluster_ids[c]];
+	for(std::uint32_t c: cluster_ids) {
+		const Cluster &cluster = mesh.clusters[c];
 		nx::Patch patch;
 		if(cluster.node == NONE) {
 			if(level != 0)
 				throw std::runtime_error("ExportNxs: non-base-level cluster has no parent node");
 			patch.node = header.n_nodes-1; //first level, sink node
 		} else {
-			patch.node = cluster.node + level_node_offset[level-1];
+				std::uint32_t parent_node_id = cluster.node;
+				if(export_macronodes) {
+					if(level == 0 || cluster.node >= level_micronode_to_macronode[level - 1].size())
+						throw std::runtime_error("ExportNxs: cluster parent micronode is out of range");
+					parent_node_id = level_micronode_to_macronode[level - 1][cluster.node];
+					if(parent_node_id == NONE)
+						throw std::runtime_error("ExportNxs: parent micronode has no macronode");
+				} else if(level == 0) {
+					throw std::runtime_error("ExportNxs: base-level cluster unexpectedly has a parent node");
+				}
+				patch.node = parent_node_id + level_node_offset[level-1];
 		}
 		patch.texture = mesh.has_textures ? texture_index : NONE;
 
@@ -359,11 +426,11 @@ void ExportNxs::exportMicronode(int level, std::uint32_t micronode_id, MappedMes
 	node.nvert = n_wedges;
 	node.nface = n_triangles;
 	node.offset = ftell(out)/NEXUS_PADDING;
-	node.error = micronode.error;
+	node.error = error;
 
-	nx::Vector3f center{micronode.center.x, micronode.center.y, micronode.center.z};
-	node.sphere = nx::Sphere(center, micronode.radius);
-	node.tight_radius = micronode.radius;
+	nx::Vector3f sphere_center{center.x, center.y, center.z};
+	node.sphere = nx::Sphere(sphere_center, radius);
+	node.tight_radius = radius;
 
 	nodes.push_back(node);
 

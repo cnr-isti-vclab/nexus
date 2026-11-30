@@ -113,15 +113,17 @@ NodeMesh merge_micronode_clusters_for_simplification(
 //this function is called in the initial reparametrization AND for geometric reprojection of textures.
 //we need to keep to keep the normals and the textures
 
-NodeMesh merge_micronode_clusters(
+namespace {
+NodeMesh merge_cluster_groups(
 	const MappedMesh& mesh,
-	const MicroNode& micronode) {
+	const std::vector<Index>& cluster_ids,
+	Index parent_node_id) {
 
 	NodeMesh merged;
-	merged.parent_micronode_id = micronode.id;
+	merged.parent_micronode_id = parent_node_id;
 
 	std::size_t total_triangles = 0;
-	for (Index cluster_id : micronode.cluster_ids) {
+	for (Index cluster_id : cluster_ids) {
 		const Cluster& cluster = mesh.clusters[cluster_id];
 		total_triangles += cluster.triangle_count;
 	}
@@ -134,7 +136,7 @@ NodeMesh merge_micronode_clusters(
 	std::unordered_map<Index, Index> normal_map;
 
 
-	for (Index cluster_id : micronode.cluster_ids) {
+	for (Index cluster_id : cluster_ids) {
 		const Cluster& cluster = mesh.clusters[cluster_id];
 		Index start = cluster.triangle_offset;
 		Index end = cluster.triangle_offset + cluster.triangle_count;
@@ -217,6 +219,28 @@ NodeMesh merge_micronode_clusters(
 		}
 	}
 	return merged;
+}
+} // namespace
+
+NodeMesh merge_micronode_clusters(
+	const MappedMesh& mesh,
+	const MicroNode& micronode) {
+	return merge_cluster_groups(mesh, micronode.cluster_ids, micronode.id);
+}
+
+NodeMesh merge_macronode_clusters(
+	const MappedMesh& mesh,
+	const MacroNode& macronode) {
+	std::vector<Index> cluster_ids;
+	for (Index micronode_id : macronode.micronode_ids) {
+		if (micronode_id >= mesh.micronodes.size())
+			throw std::runtime_error("Cannot merge macronode: micronode index is out of range");
+		const MicroNode& micronode = mesh.micronodes[micronode_id];
+		cluster_ids.insert(cluster_ids.end(), micronode.cluster_ids.begin(), micronode.cluster_ids.end());
+	}
+	if (cluster_ids.empty())
+		throw std::runtime_error("Cannot merge macronode: it contains no clusters");
+	return merge_cluster_groups(mesh, cluster_ids, macronode.id);
 }
 
 

@@ -64,7 +64,7 @@ int main(int argc, char *argv[]) {
 		hierarchy.build_hierarchy(params);
 
 		nx::ExportNxs exporter;
-		exporter.export_nxs(hierarchy, params.output.toStdString(), params.legacy);
+		exporter.export_nxs(hierarchy, params.output.toStdString(), params.legacy, params.export_macronodes);
 
 	} catch (const std::exception &e) {
 		std::cerr << "Error: " << e.what() << std::endl;
@@ -73,5 +73,4 @@ int main(int argc, char *argv[]) {
 
 	return 0;
 }
-
 

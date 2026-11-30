@@ -200,11 +200,31 @@ struct MicroNode {
     Index id;                           // MicroNode index
     std::vector<Index> cluster_ids;     // Cluster indices belonging to this micronode
     Index triangle_count;               // Total number of triangles across all clusters
-    Index vertex_count;
+    Index vertex_count = 0;
     Vector3f centroid;                  // Weighted spatial center
     Vector3f center;                    // Bounding sphere center
-    float radius;                       // Bounding sphere radius
-    float error;
+    float radius = 0.0f;                       // Bounding sphere radius
+    float error = 0.0f;
+};
+
+
+// A MacroNode groups micronodes at the second level of the hierarchy.
+// It contains references to the micronodes that belong to it.
+struct MacroNode {
+    Index id;                           // MacroNode index
+    std::vector<Index> micronode_ids;   // MicroNode indices belonging to this macronode
+    Index triangle_count = 0;               // Total number of triangles across all micronodes
+    Vector3f centroid;                  // Weighted spatial center
+    Vector3f center;                    // Bounding sphere center
+    float radius = 0.0f;                       // Bounding sphere radius
+    float error = 0.0f;
+};
+
+// Macro-node partition result (CSR-like adjacency structure for macro-nodes).
+// For now, stores the mapping of micro-nodes to macro-nodes.
+struct MacroPartition {
+    std::vector<Index> micro_to_macro;  // micro_to_macro[i] = macro-node ID for micro-node i
+    Index num_macro_nodes;              // Number of macro-nodes created
 };
 
 //the material defines how many components and which textures are stored here.
@@ -219,24 +239,6 @@ struct NodeTexture {
 inline std::size_t node_texture_bytes(const NodeTexture& t) {
     return static_cast<std::size_t>(t.width) * static_cast<std::size_t>(t.height) * static_cast<std::size_t>(t.components);
 }
-
-// A MacroNode groups micronodes at the second level of the hierarchy.
-// It contains references to the micronodes that belong to it.
-struct MacroNode {
-    Index id;                           // MacroNode index
-    std::vector<Index> micronode_ids;   // MicroNode indices belonging to this macronode
-    Index triangle_count;               // Total number of triangles across all micronodes
-    Vector3f centroid;                  // Weighted spatial center
-    Vector3f center;                    // Bounding sphere center
-    float radius;                       // Bounding sphere radius
-};
-
-// Macro-node partition result (CSR-like adjacency structure for macro-nodes).
-// For now, stores the mapping of micro-nodes to macro-nodes.
-struct MacroPartition {
-    std::vector<Index> micro_to_macro;  // micro_to_macro[i] = macro-node ID for micro-node i
-    Index num_macro_nodes;              // Number of macro-nodes created
-};
 
 static_assert(sizeof(Vector3f) == 12, "Vector3f must stay packed");
 static_assert(sizeof(Vector3s) == 6,  "Vector3s must stay packed");

@@ -59,6 +59,7 @@ public:
 
 	bool deepzoom = false;           // Save each node to separate file
 	bool legacy = false;             // Write version 2 planar vertex data
+	bool export_macronodes = false;  // Export macronodes instead of micronodes to NXS
 
 	// Transform options
 	Vector3d translate = {0.0, 0.0, 0.0}; // New origin

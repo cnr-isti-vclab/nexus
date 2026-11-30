@@ -41,10 +41,8 @@ We use a memory mapped mesh to store and proces the initial mesh.
      into an initial micronode.
    * Group the initial micronodes into macronodes with METIS, targeting
      `macro_node_faces` triangles per macronode.
-   * If textured, reparametrize each initial micronode: merge its clusters,
-     reparametrize the mesh, rasterize a texture, and update wedges and
-     texture coordinates.
-   * TODO: move texture parametrization to macronode level.
+   * If textured, reparametrize the selected export nodes: micronodes by
+     default, or macronodes when `--macronodes` is selected.
 
 2. **Each hierarchy iteration**
    * For every micronode on the current level, merge its clusters into a
@@ -57,15 +55,12 @@ We use a memory mapped mesh to store and proces the initial mesh.
      and center distances when weighting the partition.
    * Group those micronodes into macronodes with METIS, using the same target
      and aggregating the cached cluster adjacency.
-   * If textured, reparametrize the new micronodes.
-   * TODO: move texture parametrization to macronode level.
+   * If textured, reparametrize the new nodes at the selected export level,
+     projecting from the matching micronode or macronode textures.
 
 # Remaining second-level work
 
-* Move texture reparameterization to macronode level and sort clusters for
-  locality.
-* Preserve the micronode membership and parent/child relationships needed to
-  construct the resulting DAG.
+* Sort clusters for locality.
 
 
 ## Export to nxs
@@ -73,5 +68,10 @@ We use a memory mapped mesh to store and proces the initial mesh.
 # Current
 
 # Bilevel
+
+The default NXS export contains micronodes. Pass `--macronodes` to export
+macronodes instead. In that mode, each macronode's geometry and texture are
+assembled from its member micronodes, and cluster parent links are mapped to
+the corresponding parent macronode in the serialized DAG.
 
 ## 

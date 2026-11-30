@@ -60,12 +60,13 @@ public:
 
 	// Micronodes (in-memory, not memory-mapped)
 	std::vector<MicroNode> micronodes;
-	// Texture info for each micronode (memory-mapped)
-	MappedArray<NodeTexture> node_textures;
-
 	std::vector<MacroNode> macronodes;
 
-	MappedArray<uint8_t>texels; //store textures for each micronode.
+	// Texture info for each exported node (micronode or macronode).
+	MappedArray<NodeTexture> node_textures;
+
+
+	MappedArray<uint8_t>texels; // Texture pixels for node_textures.
 
 	// Create empty files; callers typically resize afterwards.
 	bool create(const std::filesystem::path& dir);
@@ -75,8 +76,8 @@ public:
 	void saveState(const std::filesystem::path& filepath);
 	void loadState(const std::filesystem::path& filepath);
 
-	// Allocate node textures and texels for micronodes
-	void allocate_node_textures_and_texels(int tex_res, int components);
+	// Allocate node textures and texels for the selected hierarchy node type.
+	void allocate_node_textures_and_texels(std::size_t node_count, int tex_res, int components);
 
 private:
 	bool mapDataFiles(MappedFile::Mode mode);
