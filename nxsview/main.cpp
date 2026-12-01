@@ -60,7 +60,7 @@ int main(int argc, char *argv[]) {
 		opt.addOption(QCommandLineOption({shortName, name}, description, name, defaultValue));
 	};
 	addValue("draw", "d", "max number of triangles (millions)", "3");
-	addValue("error", "e", "target error in pixels", "3");
+	addValue("error", "e", "target error in pixels", "1");
 	addValue("ram", "m", "max ram used (in Mb)", "500");
 	addValue("video", "g", "max video ram used (in Mb)", "250");
 	addValue("cache", "c", "max number of items in cache", "100000");

@@ -55,7 +55,7 @@ public:
 	// Triangle to cluster mapping (memory-mapped)
 	MappedArray<Index> triangle_to_cluster;
 
-	// Weighted cluster adjacency, shared by micro- and macro-clustering.
+	// Weighted cluster adjacency shared by micro- and macro-clustering.
 	std::vector<std::map<Index, double>> cluster_adjacency;
 
 	// Micronodes (in-memory, not memory-mapped)

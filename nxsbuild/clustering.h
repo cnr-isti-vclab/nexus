@@ -2,6 +2,8 @@
 #define NX_CLUSTERING_H
 
 #include <cstddef>
+#include <map>
+#include <vector>
 #include "mesh_types.h"
 #include "mapped_file.h"
 
@@ -14,6 +16,8 @@ enum class ClusteringMethod {
 
 class MappedMesh;
 
+// Aggregate existing triangle adjacency into a weighted cluster graph.
+std::vector<std::map<Index, double>> build_cluster_adjacency(const MappedMesh& mesh);
 
 // Build clusters using the selected method (greedy or METIS).
 void build_initial_clusters(MappedMesh& mesh, std::size_t max_triangles, ClusteringMethod method);

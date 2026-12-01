@@ -420,7 +420,10 @@ void ExportNxs::exportNode(int level,
 			tri_count++;
 		}
 		patch.triangle_offset = tri_count;
-		patches.push_back(patch);
+		if(patches.size() > node.first_patch && patches.back().node == patch.node)
+			patches.back().triangle_offset = patch.triangle_offset;
+		else
+			patches.push_back(patch);
 	}
 
 	node.nvert = n_wedges;

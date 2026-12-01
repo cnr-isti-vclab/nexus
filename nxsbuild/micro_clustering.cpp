@@ -1,4 +1,5 @@
 #include "micro_clustering.h"
+#include "clustering.h"
 #include "mappedmesh.h"
 #include "../src/core/log.h"
 
@@ -21,7 +22,10 @@ namespace nx {
 
 namespace {
 
-// Use the cached cluster graph, weighting vertices by triangle count.
+// METIS's default cut imbalance (UFACTOR) is 3%.
+constexpr double metis_max_load_factor = 1.03;
+
+// Build a weighted cluster graph, weighting vertices by triangle count.
 void build_cluster_graph_weighted(const MappedMesh& mesh,
 								  std::vector<idx_t>& xadj,
 								  std::vector<idx_t>& adjncy,
@@ -169,55 +173,6 @@ std::vector<idx_t> partition_graph_metis(
 } // anonymous namespace
 
 
-void ensure_cluster_adjacency(MappedMesh& mesh) {
-	const std::size_t num_clusters = mesh.clusters.size();
-	if (mesh.cluster_adjacency.size() == num_clusters) {
-		return;
-	}
-	if (mesh.triangle_to_cluster.size() != mesh.triangles.size() ||
-		mesh.adjacency.size() != mesh.triangles.size()) {
-		throw std::runtime_error("Cannot build cluster adjacency: triangle mappings or adjacency are incomplete");
-	}
-
-	std::vector<std::map<Index, double>> adjacency(num_clusters);
-	const double EPS = 1e-6;
-	const Index BORDER = std::numeric_limits<Index>::max();
-	for (std::size_t tri_idx = 0; tri_idx < mesh.triangles.size(); ++tri_idx) {
-		const Index cluster_id = mesh.triangle_to_cluster[tri_idx];
-		if (cluster_id >= num_clusters) {
-			throw std::runtime_error("Triangle references an invalid cluster");
-		}
-
-		const FaceAdjacency& face_adjacency = mesh.adjacency[tri_idx];
-		for (int corner = 0; corner < 3; ++corner) {
-			const Index neighbor_triangle = face_adjacency.opp[corner];
-			if (neighbor_triangle == BORDER) {
-				continue;
-			}
-			if (neighbor_triangle >= mesh.triangle_to_cluster.size()) {
-				throw std::runtime_error("Triangle adjacency references an invalid triangle");
-			}
-
-			const Index neighbor_cluster = mesh.triangle_to_cluster[neighbor_triangle];
-			if (neighbor_cluster >= num_clusters) {
-				throw std::runtime_error("Adjacent triangle references an invalid cluster");
-			}
-			if (neighbor_cluster == cluster_id) {
-				continue;
-			}
-
-			const Cluster& a = mesh.clusters[cluster_id];
-			const Cluster& b = mesh.clusters[neighbor_cluster];
-			const double dx = static_cast<double>(a.center.x) - b.center.x;
-			const double dy = static_cast<double>(a.center.y) - b.center.y;
-			const double dz = static_cast<double>(a.center.z) - b.center.z;
-			const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-			adjacency[cluster_id][neighbor_cluster] += 1.0 / (distance + EPS);
-		}
-	}
-	mesh.cluster_adjacency = std::move(adjacency);
-}
-
 std::vector<MicroNode> create_micronodes_metis(MappedMesh& mesh,
 											   std::size_t clusters_per_micronode,
 											   std::size_t triangles_per_cluster) {
@@ -227,19 +182,23 @@ std::vector<MicroNode> create_micronodes_metis(MappedMesh& mesh,
 	if (num_clusters == 0) {
 		throw std::runtime_error("Error: No clusters to partition into micronodes");
 	}
-	if (clusters_per_micronode == 0) {
-		throw std::invalid_argument("clusters_per_micronode must be greater than zero");
-	}
-	ensure_cluster_adjacency(mesh);
 
-	// Estimate number of micronodes
-	std::size_t num_micronodes = (num_clusters + clusters_per_micronode - 1) / clusters_per_micronode;
+	const double triangle_budget =
+		static_cast<double>(clusters_per_micronode) * triangles_per_cluster;
+	const double required_micronodes = std::ceil(
+		metis_max_load_factor * static_cast<double>(mesh.triangles.size()) /
+		triangle_budget);
+	const std::size_t num_micronodes =
+		required_micronodes >= static_cast<double>(num_clusters)
+			? num_clusters
+			: std::max<std::size_t>(1, static_cast<std::size_t>(required_micronodes));
 	if (num_micronodes <= 1) {
 		std::vector<idx_t> part(num_clusters, 0);
 		return build_micronodes_from_partition(mesh, part);
 	}
 
-	
+	mesh.cluster_adjacency = build_cluster_adjacency(mesh);
+
 	// Build weighted cluster graph
 	std::vector<idx_t> xadj;
 	std::vector<idx_t> adjncy;

@@ -1,7 +1,6 @@
 #include "macro_clustering.h"
 
 #include "mappedmesh.h"
-#include "micro_clustering.h"
 
 #include <metis.h>
 #include <algorithm>
@@ -11,9 +10,13 @@
 #include <string>
 #include <stdexcept>
 #include <vector>
+#include <iostream>
 
 namespace nx {
 namespace {
+
+// METIS's default cut imbalance (UFACTOR) is 3%.
+constexpr double metis_max_load_factor = 1.03;
 
 using WeightedAdjacency = std::vector<std::map<Index, double>>;
 
@@ -33,6 +36,9 @@ WeightedAdjacency build_micronode_adjacency(const MappedMesh& mesh) {
 	}
 
 	WeightedAdjacency adjacency(num_micronodes);
+	if (mesh.cluster_adjacency.size() != num_clusters) {
+		throw std::runtime_error("Cluster adjacency cache is missing or stale");
+	}
 	for (Index cluster_id = 0; cluster_id < num_clusters; ++cluster_id) {
 		const Index source = cluster_to_micronode[cluster_id];
 		if (source == UNASSIGNED) {
@@ -184,11 +190,14 @@ std::vector<MacroNode> create_macronodes_metis(
 		throw std::runtime_error("Cannot create macronodes: no triangles are available");
 	}
 
-	ensure_cluster_adjacency(mesh);
 	const std::size_t num_micronodes = mesh.micronodes.size();
-	const std::size_t estimated_macronodes =
-		1 + (mesh.triangles.size() - 1) / faces_per_macronode;
-	const std::size_t num_macronodes = std::min(num_micronodes, estimated_macronodes);
+	const double estimated_macronodes = std::ceil(
+		metis_max_load_factor * static_cast<double>(mesh.triangles.size()) /
+		static_cast<double>(faces_per_macronode));
+	const std::size_t num_macronodes =
+		estimated_macronodes >= static_cast<double>(num_micronodes)
+			? num_micronodes
+			: std::max<std::size_t>(1, static_cast<std::size_t>(estimated_macronodes));
 
 	std::vector<idx_t> part(num_micronodes, 0);
 	if (num_macronodes > 1) {

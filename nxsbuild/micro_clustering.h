@@ -8,14 +8,12 @@ namespace nx {
 
 class MappedMesh;
 
-// Build and cache weighted cluster adjacency in the mapped mesh if absent.
-void ensure_cluster_adjacency(MappedMesh& mesh);
-
-// Build micronodes from clusters using METIS graph partitioning. The cached
-// cluster graph sums an inverse-center-distance contribution per shared edge.
+// Build micronodes from clusters using METIS graph partitioning. The cluster
+// graph is aggregated from triangle adjacency with inverse-center-distance weights.
 //
 // mesh: MappedMesh with clusters already computed
-// clusters_per_micronode: Target number of clusters per micronode (default 8)
+// clusters_per_micronode: Target number of clusters per micronode
+// faces_per_cluster: Target triangle count per cluster, used to derive the triangle budget
 //
 // Returns a vector of MicroNode structures representing the partitions.
 std::vector<MicroNode> create_micronodes_metis(MappedMesh& mesh,

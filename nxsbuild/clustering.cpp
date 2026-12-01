@@ -706,6 +706,56 @@ void build_clusters_metis(MappedMesh& mesh, std::size_t max_triangles) {
 	build_clusters_from_partition(mesh, num_partitions);
 }
 
+std::vector<std::map<Index, double>> build_cluster_adjacency(const MappedMesh& mesh) {
+	const std::size_t num_clusters = mesh.clusters.size();
+	const std::size_t num_triangles = mesh.triangles.size();
+	if (mesh.triangle_to_cluster.size() != num_triangles ||
+		mesh.adjacency.size() != num_triangles) {
+		throw std::runtime_error(
+			"Cannot build cluster adjacency: triangle mappings or adjacency are incomplete");
+	}
+
+	std::vector<std::map<Index, double>> adjacency(num_clusters);
+	const double eps = 1e-6;
+	const Index border = std::numeric_limits<Index>::max();
+	for (std::size_t tri_idx = 0; tri_idx < num_triangles; ++tri_idx) {
+		const Index source_cluster = mesh.triangle_to_cluster[tri_idx];
+		if (source_cluster >= num_clusters) {
+			throw std::runtime_error("Triangle references an invalid cluster");
+		}
+
+		const FaceAdjacency& face_adjacency = mesh.adjacency[tri_idx];
+		for (int corner = 0; corner < 3; ++corner) {
+			const Index neighbor_triangle = face_adjacency.opp[corner];
+			if (neighbor_triangle == border) {
+				continue;
+			}
+			if (neighbor_triangle >= num_triangles) {
+				throw std::runtime_error("Triangle adjacency references an invalid triangle");
+			}
+
+			const Index neighbor_cluster = mesh.triangle_to_cluster[neighbor_triangle];
+			if (neighbor_cluster >= num_clusters) {
+				throw std::runtime_error("Adjacent triangle references an invalid cluster");
+			}
+			if (neighbor_cluster == source_cluster) {
+				continue;
+			}
+
+			const Cluster& source = mesh.clusters[source_cluster];
+			const Cluster& target = mesh.clusters[neighbor_cluster];
+			const double dx = static_cast<double>(source.center.x) - target.center.x;
+			const double dy = static_cast<double>(source.center.y) - target.center.y;
+			const double dz = static_cast<double>(source.center.z) - target.center.z;
+			const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+			adjacency[source_cluster][neighbor_cluster] += 1.0 / (distance + eps);
+		}
+	}
+
+	return adjacency;
+}
+
+
 void build_initial_clusters(MappedMesh& mesh, std::size_t max_triangles, ClusteringMethod method) {
 	switch (method) {
 		case ClusteringMethod::Greedy:
@@ -961,6 +1011,8 @@ void split_initial_clusters(MappedMesh& mesh, std::size_t max_triangles) {
 			mn.radius = std::max(mn.radius, dist + c.radius);
 		}
 	}
+
+	mesh.cluster_adjacency = build_cluster_adjacency(mesh);
 }
 
 } // namespace nx
