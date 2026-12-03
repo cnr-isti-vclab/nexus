@@ -20,9 +20,11 @@ If you need compression or streaming capabilities a pass through nxscompress/nxs
 **-v <val>**  vertex quantization grid size (might be approximated)
 **-q <val>**  texture quality [0-100], default 92
 **-p**  generate a multiresolution point cloud
-**-N**  force per vertex normals, even in point clouds
-**-n**  do not store per vertex normals
-**-C**  save colors
-**-c**  do not store per vertex colors
-**-u**  do not store per vertex texture coordinates
+By default, input normals and vertex colors are retained. Input texture and material appearance is carried into generated node textures; NXS5 also stores material metadata.
+
+**--normals**  force per-vertex normals
+**--no-normals**  omit per-vertex normals
+**--colors**  force per-vertex colors; missing input colors are initialized to zero
+**--no-colors**  omit per-vertex colors
+**--no-texcoords**  omit per-vertex texture coordinates
 **-r <val>**  max ram used (in MegaBytes), default 2000 (WARNING: not a hard limit, increase at your risk)

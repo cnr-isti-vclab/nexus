@@ -8,12 +8,15 @@
 
 #include "../../src/core/mappedmesh.h"
 #include "../../src/core/thread_pool.h"
+#include "../../src/core/log.h"
 
+#include <atomic>
 #include <cmath>
 #include <cassert>
 #include <vector>
 #include <iostream>
 #include <unordered_map>
+#include <mutex>
 
 #include <algorithm>
 #include <array>
@@ -590,9 +593,15 @@ void reparametrize_initial_nodes(MappedMesh& mesh,
 	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
 
 	dp::thread_pool pool;
+	std::atomic<std::size_t> completed_nodes{0};
+	std::mutex progress_mutex;
+	std::size_t reported_nodes = 0;
+	const std::size_t progress_interval = std::max<std::size_t>(1, (node_count + 99) / 100);
 	for(Index node_id = 0; node_id < node_count; ++node_id) {
 		pool.enqueue_detach([&mesh, &temp_wedges, &temp_texcoords, &materials, &texture_cache,
-							 &active_slots, options, tex_res, macronodes](Index node_id) {
+							 &active_slots, options, tex_res, macronodes, &completed_nodes,
+							 &progress_mutex, &reported_nodes, progress_interval,
+							 node_count](Index node_id) {
 			const std::vector<Index> cluster_ids = node_cluster_ids(mesh, node_id, macronodes);
 			NodeMesh merged = merge_node_clusters(mesh, node_id, macronodes);
 			NodeMesh original = merged;
@@ -611,6 +620,23 @@ void reparametrize_initial_nodes(MappedMesh& mesh,
 			uint8_t* dst = mesh.texels.data() + node_texture.offset;
 			std::memcpy(dst, merged.tilemap.texels.data(), merged.tilemap.texels.size());
 			rewrite_node_wedges_and_texcoords(mesh, cluster_ids, merged, temp_wedges, temp_texcoords);
+
+			if(macronodes) {
+				completed_nodes.fetch_add(1, std::memory_order_relaxed);
+				std::lock_guard<std::mutex> progress_lock(progress_mutex);
+				const std::size_t completed = completed_nodes.load(std::memory_order_relaxed);
+				if(completed - reported_nodes >= progress_interval || completed == node_count) {
+					reported_nodes = completed;
+					const unsigned int percentage = static_cast<unsigned int>(
+						100.0 * static_cast<double>(completed) / node_count);
+					nx::log << "\rParametrizing initial macronodes: " << percentage << "% ("
+							<< completed << "/" << node_count << ")";
+					if(completed == node_count)
+						nx::log << std::endl;
+					else
+						nx::log << std::flush;
+				}
+			}
 		}, node_id);
 	}
 	pool.wait_for_tasks();

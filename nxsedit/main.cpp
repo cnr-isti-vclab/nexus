@@ -16,9 +16,13 @@ GNU General Public License (http://www.gnu.org/licenses/gpl.txt)
 for more details.
 */
 #include <stdio.h>
+#include <algorithm>
 #include <iostream>
+#include <limits>
+#include <vector>
 
 #include <QStringList>
+#include <QImage>
 #include <wrap/system/qgetopt.h>
 
 #include "../src/core/qtnexusfile.h"
@@ -31,7 +35,7 @@ using namespace std;
 using namespace nx;
 
 void printInfo(NexusData &nexus);
-void printNodes(NexusData& nexus);
+void printNodes(NexusData& nexus, const QString& input);
 void printDag(NexusData& nexus);
 void printPatches(NexusData& nexus);
 void printTextures(NexusData& nexus);
@@ -152,7 +156,7 @@ int main(int argc, char *argv[]) {
 		}
 
 		if (show_nodes) {
-			printNodes(nexus);
+			printNodes(nexus, inputs[0]);
 			return 0;
 		}
 
@@ -361,11 +365,13 @@ void printInfo(NexusData &nexus) {
 	cout << "Textures    : " << header.n_textures << endl;
 }
 
-void printNodes(NexusData& nexus) {
+void printNodes(NexusData& nexus, const QString& input) {
 	Header& header = nexus.header;
 	uint32_t n_nodes = header.n_nodes;
 	int last_level_size = 0;
 	uint32_t sink = nexus.header.n_nodes - 1;
+	std::vector<QSize> texture_sizes(header.n_textures);
+	std::vector<bool> texture_sizes_loaded(header.n_textures, false);
 	if (show_nodes) {
 		cout << "\nNode dump:\n";
 		double mean = 0;
@@ -380,7 +386,67 @@ void printNodes(NexusData& nexus) {
 			cout << "Node: " << i << "\t  Error: " << node.error << "\t"
 				<< " Sphere r: " << node.sphere.Radius() << "\t"
 				<< "Primitives: " << n << "\t"
-				<< "Size: " << node.getSize() << "\n";
+				<< "Size: " << node.getSize();
+
+			std::vector<uint32_t> node_textures;
+			for (uint32_t p = node.first_patch; p < node.last_patch(); ++p) {
+				uint32_t texture = nexus.patches[p].texture;
+				if (texture != 0xffffffff &&
+					std::find(node_textures.begin(), node_textures.end(), texture) == node_textures.end())
+					node_textures.push_back(texture);
+			}
+
+			if (!node_textures.empty()) {
+				cout << "\tTextures:";
+				QSize deepzoom_size;
+				bool deepzoom_size_loaded = false;
+				for (uint32_t texture_id : node_textures) {
+					cout << " [" << texture_id << ": ";
+					QSize resolution;
+					if (texture_id >= header.n_textures) {
+						cout << "invalid]";
+						continue;
+					}
+
+					if (header.signature.isDeepzoom()) {
+						if (!deepzoom_size_loaded) {
+							deepzoom_size_loaded = true;
+							if (input.size() >= 5) {
+								const QString path = input.left(input.size() - 4) + "_files/" +
+									QString::number(i) + ".jpg";
+								QImage image(path);
+								deepzoom_size = image.size();
+							}
+						}
+						resolution = deepzoom_size;
+					} else if (!texture_sizes_loaded[texture_id]) {
+						texture_sizes_loaded[texture_id] = true;
+						nx::Texture& texture = nexus.textures[texture_id];
+						uint64_t texture_size = texture.getSize();
+						if (texture_size <= static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+							auto* data = static_cast<uchar*>(
+								nexus.file->map(texture.getBeginOffset(), texture_size));
+							if (data) {
+								QImage image;
+								if (image.loadFromData(data, static_cast<int>(texture_size)))
+									texture_sizes[texture_id] = image.size();
+								if (!nexus.file->unmap(data))
+									cerr << "Failed to unmap texture " << texture_id << endl;
+							}
+						}
+					}
+
+					if (header.signature.isDeepzoom())
+						resolution = deepzoom_size;
+					else
+						resolution = texture_sizes[texture_id];
+					if (resolution.isValid())
+						cout << resolution.width() << "x" << resolution.height() << "]";
+					else
+						cout << "unavailable]";
+				}
+			}
+			cout << "\n";
 
 			mean += node.nface;
 		}
@@ -396,18 +462,164 @@ void printNodes(NexusData& nexus) {
 	}
 }
 
+uint32_t readNxs5U32(const char* data) {
+	return static_cast<uint8_t>(data[0]) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(data[1])) << 8) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(data[2])) << 16) |
+		(static_cast<uint32_t>(static_cast<uint8_t>(data[3])) << 24);
+}
+
+void printNxs5MicronodeDag(NexusData& nexus, uint32_t macro_id) {
+	const nx::Macronode& macro = nexus.nxs5_macronodes.at(macro_id);
+	const nx::Macronode& next = nexus.nxs5_macronodes.at(macro_id + 1);
+	if (next.first_micronode < macro.first_micronode)
+		throw std::runtime_error("invalid NXS5 micronode range");
+
+	const uint64_t micronode_count = next.first_micronode - macro.first_micronode;
+	const uint64_t micronode_record_bytes = (micronode_count + 1) * 24;
+	const uint64_t total_micronodes = nexus.nxs5_macronodes.back().first_micronode;
+	if (macro.size < 8)
+		throw std::runtime_error("invalid NXS5 macronode payload size");
+
+	auto read_at = [&](uint64_t relative_offset, char* destination, size_t count) {
+		if (relative_offset > macro.size || count > macro.size - relative_offset ||
+			macro.offset > std::numeric_limits<uint64_t>::max() - relative_offset)
+			throw std::runtime_error("NXS5 micronode DAG range is out of bounds");
+		const uint64_t offset = macro.offset + relative_offset;
+		if (offset > std::numeric_limits<size_t>::max())
+			throw std::runtime_error("NXS5 micronode DAG offset is too large");
+		std::lock_guard<std::mutex> lock(nexus.file_mutex);
+		if (!nexus.file->seek(static_cast<size_t>(offset)) ||
+			nexus.file->read(destination, count) != static_cast<long long>(count))
+			throw std::runtime_error("could not read NXS5 micronode DAG");
+	};
+
+	char size_bytes[4];
+	read_at(0, size_bytes, sizeof(size_bytes));
+	const uint32_t geometry_size = readNxs5U32(size_bytes);
+	if (geometry_size > macro.size - 8)
+		throw std::runtime_error("invalid NXS5 geometry size");
+
+	const uint64_t dag_size_offset = 4 + static_cast<uint64_t>(geometry_size);
+	read_at(dag_size_offset, size_bytes, sizeof(size_bytes));
+	const uint32_t dag_size = readNxs5U32(size_bytes);
+	const uint32_t micro_edge_record_size = nexus.nxs5_minor_version == 0 ? 8 : 12;
+	if (dag_size > macro.size - dag_size_offset - 4 ||
+		micronode_record_bytes > dag_size ||
+		(dag_size - micronode_record_bytes) % micro_edge_record_size != 0)
+		throw std::runtime_error("invalid NXS5 micronode DAG size");
+
+	const size_t micro_edge_count =
+		static_cast<size_t>((dag_size - micronode_record_bytes) / micro_edge_record_size);
+	std::vector<char> dag(dag_size);
+	read_at(dag_size_offset + 4, dag.data(), dag.size());
+
+	std::vector<uint32_t> first_edges(static_cast<size_t>(micronode_count) + 1);
+	for (uint64_t micronode = 0; micronode <= micronode_count; ++micronode) {
+		const size_t record_offset = static_cast<size_t>(micronode * 24);
+		first_edges[micronode] = readNxs5U32(dag.data() + record_offset + 20);
+		if (first_edges[micronode] > micro_edge_count ||
+			(micronode && first_edges[micronode] < first_edges[micronode - 1]))
+			throw std::runtime_error("invalid NXS5 micronode edge range");
+	}
+	if (first_edges.back() != micro_edge_count)
+		throw std::runtime_error("invalid NXS5 micronode edge sentinel");
+
+	cout << "  Micronode DAG:\n";
+	uint32_t legacy_triangle_end = 0;
+	const size_t edge_offset = static_cast<size_t>(micronode_record_bytes);
+	std::vector<std::pair<uint32_t, uint32_t>> triangle_ranges;
+	triangle_ranges.reserve(micro_edge_count);
+	for (uint64_t micronode = 0; micronode < micronode_count; ++micronode) {
+		const uint32_t source = macro.first_micronode + static_cast<uint32_t>(micronode);
+		if (first_edges[micronode] == first_edges[micronode + 1]) {
+			cout << "    Micronode " << source << " (no edges)\n";
+			continue;
+		}
+		for (uint32_t edge = first_edges[micronode]; edge < first_edges[micronode + 1]; ++edge) {
+			const size_t offset =
+				edge_offset + static_cast<size_t>(edge) * micro_edge_record_size;
+			const uint32_t target = readNxs5U32(dag.data() + offset);
+			const uint32_t triangle_start = nexus.nxs5_minor_version == 0
+				? legacy_triangle_end
+				: readNxs5U32(dag.data() + offset + 4);
+			const uint32_t triangle_end = readNxs5U32(
+				dag.data() + offset + (nexus.nxs5_minor_version == 0 ? 4 : 8));
+			if (triangle_start > triangle_end ||
+				triangle_end > nexus.nodeFaceCount(macro_id))
+				throw std::runtime_error("invalid NXS5 micronode triangle range");
+			legacy_triangle_end = triangle_end;
+			triangle_ranges.emplace_back(triangle_start, triangle_end);
+
+			cout << "    Micronode " << source << " -> ";
+			if (target == std::numeric_limits<uint32_t>::max()) {
+				cout << "sink (NONE)";
+			} else {
+				if (target >= total_micronodes)
+					throw std::runtime_error("NXS5 microedge references an invalid micronode");
+				cout << "Micronode " << target;
+			}
+			cout << "\tTriangles: [" << triangle_start << ", " << triangle_end << ")\n";
+		}
+	}
+	std::sort(triangle_ranges.begin(), triangle_ranges.end());
+	uint32_t covered_triangles = 0;
+	for (const auto& range : triangle_ranges) {
+		if (range.first != covered_triangles)
+			throw std::runtime_error("NXS5 micronode edges do not partition the macronode geometry");
+		covered_triangles = range.second;
+	}
+	if (covered_triangles != nexus.nodeFaceCount(macro_id))
+		throw std::runtime_error("NXS5 micronode edges do not cover the macronode geometry");
+}
+
 void printDag(NexusData& nexus) {
 	Header& header = nexus.header;
-	uint32_t n_nodes = header.n_nodes;
-	if (show_dag) {
-		cout << "\nDag dump: \n";
-		for (uint i = 0; i < n_nodes - 1; i++) {
-			nx::Node& node = nexus.nodes[i];
-			cout << "Node: " << i << "\t";
-			for (uint k = node.first_patch; k < node.last_patch(); k++)
-				cout << "[" << nexus.patches[k].node << "] ";
-			cout << "\n";
+	cout << "\nDAG dump:\n";
+	const uint32_t sink = header.n_nodes - 1;
+	for (uint32_t i = 0; i < sink; ++i) {
+		const nx::Node& node = nexus.nodes[i];
+		const uint32_t first_edge = node.first_patch;
+		const uint32_t end_edge = node.last_patch();
+		uint32_t first_triangle = 0;
+
+		if (header.version == 5) {
+			const nx::Macronode& macro = nexus.nxs5_macronodes[i];
+			const nx::Macronode& next = nexus.nxs5_macronodes[i + 1];
+			cout << "Macronode: " << i
+				 << "\tMicronodes: [" << macro.first_micronode << ", "
+				 << next.first_micronode << ")"
+				 << "\tTriangles: [0, " << nexus.nodeFaceCount(i) << ")";
+		} else {
+			cout << "Node: " << i;
 		}
+
+		for (uint32_t edge = first_edge; edge < end_edge; ++edge) {
+			const nx::Patch& patch = nexus.patches[edge];
+			cout << "\n  " << (header.version == 5 ? "Macronode " : "Node ")
+				 << i << " -> ";
+			if (patch.node == sink) {
+				cout << (header.version == 5 ? "sink (NONE)" : "sink");
+			} else {
+				cout << (header.version == 5 ? "Macronode " : "Node ")
+					 << patch.node;
+			}
+			cout << "\tTriangles: [" << first_triangle << ", "
+				 << patch.triangle_offset << ")";
+			first_triangle = patch.triangle_offset;
+		}
+		cout << "\n";
+
+		if (header.version == 5)
+			printNxs5MicronodeDag(nexus, i);
+	}
+
+	if (header.version == 5) {
+		const nx::Macronode& sentinel = nexus.nxs5_macronodes.back();
+		cout << "Macronode sentinel:\tfirst_micronode="
+			 << sentinel.first_micronode << "\n";
+	} else {
+		cout << "Sink node sentinel: " << sink << "\n";
 	}
 }
 

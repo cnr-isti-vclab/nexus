@@ -138,8 +138,8 @@ public:
 		Node &node = in->nexus->nodes[in->node];
 		Signature &sig = in->nexus->header.signature;
 
-		uint32_t vertex_size = node.nvert*sig.vertex.vertexSize();
-		uint32_t face_size = node.nface*sig.face.size();
+		uint32_t vertex_size = in->nexus->nodeVertexCount(in->node)*sig.vertex.vertexSize();
+		uint32_t face_size = in->nexus->nodeFaceCount(in->node)*sig.face.size();
 		int size = vertex_size + face_size;
 		if(in->nexus->header.n_textures) {
 			for(uint32_t p = node.first_patch; p < node.last_patch(); p++) {

@@ -22,6 +22,7 @@ for more details.
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <string>
 #include <mutex>
@@ -135,11 +136,12 @@ public:
 class TextureData {
 public:
 	std::mutex mutex;
-	TextureData(): memory(NULL), memory_owned(false), width(0), height(0), tex(0), count_ram(0), count_gpu(0) {}
+	TextureData(): memory(NULL), memory_owned(false), width(0), height(0), encoded_size(0), tex(0), count_ram(0), count_gpu(0) {}
 	char *memory;             //some form of raw data (probably compressed jpeg)
 	bool memory_owned;
 	uint32_t width;            //size of image
 	uint32_t height;
+	uint32_t encoded_size;
 
 	uint32_t tex;             //opengl identifier
 	uint32_t count_ram;           //number of nodes using the texture
@@ -153,6 +155,11 @@ public:
 	Node *nodes;
 	Patch *patches;
 	Texture *textures;
+	std::vector<Macronode> nxs5_macronodes;
+	uint64_t nxs5_index_offset = Header::serializedSize();
+	uint16_t nxs5_minor_version = 0;
+	int nxs5_base_color_slot = -1;
+	uint32_t nxs5_texture_slot_count = 0;
 
 	NodeData *nodedata;
 	TextureData *texturedata;
@@ -170,11 +177,17 @@ public:
 	bool intersects(Ray3 &r, float &distance);
 
 	uint32_t size(uint32_t node);
+	uint32_t nodeVertexCount(uint32_t node) const;
+	uint32_t nodeFaceCount(uint32_t node) const;
 	uint64_t loadRam(uint32_t node);
+	uint64_t loadNxs5Node(uint32_t node,
+		const std::function<void(uint64_t, char *, size_t)>& read);
 	uint64_t dropRam(uint32_t node, bool write = false);
 
 	void loadHeader();
 	void loadHeader(char *buffer);
+	void loadHeader(const char *buffer, size_t size);
+	uint64_t indexOffset() const { return nxs5_index_offset; }
 	uint64_t indexSize();
 	void countRoots();
 	virtual void initIndex();

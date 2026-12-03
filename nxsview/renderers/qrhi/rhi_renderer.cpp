@@ -464,6 +464,8 @@ bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry
 	Node &node = nexus->nodes[nodeIndex];
 	NodeData &nodeData = nexus->nodedata[nodeIndex];
 	assert(nodeData.memory);
+	const uint32_t vertexCount = nexus->nodeVertexCount(nodeIndex);
+	const uint32_t faceCount = nexus->nodeFaceCount(nodeIndex);
 	Signature &signature = nexus->header.signature;
 	const VertexElement &vertexFormat = signature.vertex;
 	const Attribute &coordinate = vertexFormat.attributes[VertexElement::COORD];
@@ -481,9 +483,9 @@ bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry
 		return false;
 	}
 
-	const std::size_t vertexBytes = static_cast<std::size_t>(node.nvert) * sizeof(Vertex);
+	const std::size_t vertexBytes = static_cast<std::size_t>(vertexCount) * sizeof(Vertex);
 	const uint64_t indexCount64 = signature.face.hasIndex()
-		? static_cast<uint64_t>(node.nface) * 3 : 0;
+		? static_cast<uint64_t>(faceCount) * 3 : 0;
 	if(indexCount64 > std::numeric_limits<uint32_t>::max()) {
 		qWarning() << "RHI node index count exceeds the supported draw size" << nodeIndex;
 		return false;
@@ -499,10 +501,10 @@ bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry
 	while(!allocation && evictGeometry())
 		allocation = gpuMemory->allocateGeometry(vertexBytes, indexBytes);
 
-	std::vector<Vertex> vertices(node.nvert);
+	std::vector<Vertex> vertices(vertexCount);
 	const std::size_t sourceStride = vertexFormat.vertexSize();
 
-	for(uint32_t i = 0; i < node.nvert; ++i) {
+	for(uint32_t i = 0; i < vertexCount; ++i) {
 		Vertex &vertex = vertices[i];
 		const char *sourceVertex = nodeData.memory + static_cast<std::size_t>(i) * sourceStride;
 		for(unsigned int c = 0; c < 3; ++c)
@@ -533,7 +535,7 @@ bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry
 	}
 
 	GeometryEntry newEntry{};
-	newEntry.vertexCount = node.nvert;
+	newEntry.vertexCount = vertexCount;
 	newEntry.indexCount = indexCount;
 	newEntry.lastUsedFrame = frame;
 	if(allocation) {
@@ -579,7 +581,7 @@ bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry
 		vertexDestination, vertexOffset,
 		static_cast<quint32>(vertexBytes), uploadData.back().constData());
 	if(indexBytes) {
-		uint16_t *indices = nodeData.faces(signature, node.nvert);
+		uint16_t *indices = nodeData.faces(signature, vertexCount);
 		uploadData.emplace_back(reinterpret_cast<const char *>(indices),
 		                        static_cast<qsizetype>(indexBytes));
 		resourceUpdates->updateDynamicBuffer(
@@ -711,7 +713,8 @@ void RhiRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
 			++stats.frustum_culled;
 			continue;
 		}
-		if(cone_culling && node.cone.Backface(sphere, metric.frustum.viewPoint())) {
+		if(nexus->header.version != 5 && cone_culling &&
+		   node.cone.Backface(sphere, metric.frustum.viewPoint())) {
 			++stats.cone_culled;
 			continue;
 		}
@@ -724,7 +727,7 @@ void RhiRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
 			appendDraw(nexus, i, *entry, 0, 0, true, options, 0xffffffff,
 			           toQColor(meshColor));
 			++stats.patch_rendered;
-			stats.instance_rendered += node.nvert;
+			stats.instance_rendered += nexus->nodeVertexCount(i);
 			continue;
 		}
 

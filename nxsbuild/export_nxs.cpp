@@ -1,5 +1,6 @@
 #include "export_nxs.h"
 #include "mesh_hierarchy.h"
+#include "build_parameters.h"
 #include "../src/core/dag.h"
 #include "../src/core/log.h"
 #include <fstream>
@@ -7,6 +8,7 @@
 #include <map>
 #include <stdio.h>
 #include <cstring>
+#include <stdexcept>
 #include <QImage>
 #include <QImageWriter>
 #include <QBuffer>
@@ -32,6 +34,7 @@ namespace nx {
 
 void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
 						   const std::string& path,
+						   const BuildParameters& parameters,
 						   bool writeLegacy,
 						   bool writeMacronodes) {
 	legacy = writeLegacy;
@@ -52,11 +55,13 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
 		signature.setFlag(Signature::INTERLEAVED);
 	signature.vertex.setComponent(VertexElement::COORD, Attribute(Attribute::FLOAT, 3));
 	signature.face.setComponent(FaceElement::INDEX, Attribute(Attribute::UNSIGNED_SHORT, 3));
-	//if(components & NORMALS)
-	signature.vertex.setComponent(VertexElement::NORM, Attribute(Attribute::SHORT, 3));
-	/*if(components & COLORS)
-		signature.vertex.setComponent(VertexElement::COLOR, Attribute(Attribute::BYTE, 4)); */
-	if(hierarchy.levels[0]->has_textures)
+	const MappedMesh& base_mesh = *hierarchy.levels.front();
+	if(!parameters.no_normals && (parameters.normals ||
+		(base_mesh.has_normals && !base_mesh.normals.empty())))
+		signature.vertex.setComponent(VertexElement::NORM, Attribute(Attribute::SHORT, 3));
+	if(!parameters.no_colors && (parameters.colors || !base_mesh.colors.empty()))
+		signature.vertex.setComponent(VertexElement::COLOR, Attribute(Attribute::UNSIGNED_BYTE, 4));
+	if(!parameters.no_texcoords && base_mesh.has_textures)
 		signature.vertex.setComponent(VertexElement::TEX, Attribute(Attribute::FLOAT, 2));
 
 	header.nvert = header.nface = header.n_nodes = header.n_patches = header.n_textures = 0;
@@ -182,7 +187,7 @@ std::vector<uint8_t> ExportNxs::encodeBaseColorJpeg(const MappedMesh& mesh, uint
 	const NodeTexture& node_texture = mesh.node_textures[node_id];
 	assert(node_texture.width > 0 && node_texture.height > 0);
 	if(node_texture.components != 3)
-		throw "nxs old format supports only 1 texture (3 components)";
+		throw std::runtime_error("nxs old format supports only 1 texture (3 components)");
 
 	const std::size_t pixel_count = static_cast<std::size_t>(node_texture.width) * static_cast<std::size_t>(node_texture.height);
 	const std::size_t base_slot_bytes = pixel_count * 3;
@@ -329,7 +334,10 @@ void ExportNxs::exportNode(int level,
 	size_t n_wedges = wedges_ids.size();
 	std::vector<Vector3f> vertices(n_wedges);
 	std::vector<Vector3s> normals(n_wedges);
+	std::vector<Rgba8> colors;
 	std::vector<Vector2f> texcoords;
+	if(header.signature.vertex.hasColors())
+		colors.resize(n_wedges, Rgba8{0, 0, 0, 0});
 	if(header.signature.vertex.hasTextures())
 		texcoords.resize(n_wedges);
 
@@ -346,6 +354,11 @@ void ExportNxs::exportNode(int level,
 			int16_t(n.y*32767),
 			int16_t(n.z*32767)
 		};
+		if(header.signature.vertex.hasColors() && !mesh.colors.empty()) {
+			if(wedge.p >= mesh.colors.size())
+				throw std::runtime_error("ExportNxs: color attribute is missing for a position");
+			colors[new_index] = mesh.colors[wedge.p];
+		}
 		if(header.signature.vertex.hasTextures()) {
 			texcoords[new_index] = mesh.texcoords[wedge.t];
 		}
@@ -361,7 +374,10 @@ void ExportNxs::exportNode(int level,
 
 	const void *components[VertexElement::COMPONENT_COUNT] = {};
 	components[VertexElement::COORD] = vertices.data();
-	components[VertexElement::NORM] = normals.data();
+	if(header.signature.vertex.hasNormals())
+		components[VertexElement::NORM] = normals.data();
+	if(header.signature.vertex.hasColors())
+		components[VertexElement::COLOR] = colors.data();
 	if(header.signature.vertex.hasTextures())
 		components[VertexElement::TEX] = texcoords.data();
 	if(legacy) {

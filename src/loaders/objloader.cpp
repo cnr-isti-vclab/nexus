@@ -8,6 +8,7 @@
 #include <fstream>
 #include <cerrno>
 #include <cstring>
+#include <cmath>
 
 namespace fs = std::filesystem;
 
@@ -177,15 +178,26 @@ void ObjLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 	Index normal_count = 0;
 	Index texcoord_count = 0;
 	Index triangle_count = 0;
+	bool has_vertex_colors = false;
 
 	while (std::getline(file, line)) {
 		if (line.empty()) continue;
 		char first = line[0];
 
 		if (first == 'v') {
-			if (line[1] == ' ') position_count++;
-			else if (line[1] == 'n') normal_count++;
-			else if (line[1] == 't') texcoord_count++;
+			if (line.size() > 1 && line[1] == ' ') {
+				position_count++;
+				std::istringstream vertex_line(line);
+				std::string command;
+				float value;
+				int value_count = 0;
+				vertex_line >> command;
+				while (vertex_line >> value)
+					value_count++;
+				has_vertex_colors = has_vertex_colors || value_count >= 6;
+			}
+			else if (line.size() > 1 && line[1] == 'n') normal_count++;
+			else if (line.size() > 1 && line[1] == 't') texcoord_count++;
 		}
 		else if (first == 'f') {
 			// Count triangles (fan triangulation)
@@ -204,6 +216,10 @@ void ObjLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 	mesh.positions.resize(position_count);
 	mesh.normals.resize(normal_count);
 	mesh.texcoords.resize(texcoord_count);
+	if (has_vertex_colors) {
+		mesh.colors.resize(position_count);
+		std::fill_n(mesh.colors.data(), position_count, Rgba8{0, 0, 0, 0});
+	}
 
 	// Second pass: load all vertex attributes
 	file.clear();
@@ -225,6 +241,10 @@ void ObjLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 		if (cmd == "v") {
 			Vector3f p;
 			iss >> p.x >> p.y >> p.z;
+			std::vector<float> vertex_values;
+			float value;
+			while (iss >> value)
+				vertex_values.push_back(value);
 
 			if (first_vertex) {
 				bounds.min = bounds.max = p;
@@ -238,7 +258,22 @@ void ObjLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 				bounds.max.z = std::max(bounds.max.z, p.z);
 			}
 
-			mesh.positions[current_p++] = p;
+			mesh.positions[current_p] = p;
+			if (has_vertex_colors && vertex_values.size() >= 3) {
+				const bool normalized = std::all_of(
+					vertex_values.begin(), vertex_values.begin() + 3,
+					[](float component) { return component >= 0.0f && component <= 1.0f; });
+				auto to_byte = [normalized](float component) {
+					const float scaled = normalized ? component * 255.0f : component;
+					return static_cast<std::uint8_t>(
+						std::clamp(std::lround(scaled), 0l, 255l));
+				};
+				mesh.colors[current_p] = {
+					to_byte(vertex_values[0]), to_byte(vertex_values[1]),
+					to_byte(vertex_values[2]), 255
+				};
+			}
+			current_p++;
 		}
 		else if (cmd == "vn") {
 			Vector3f n;
@@ -357,6 +392,8 @@ void ObjLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 	}
 
 	mesh.has_textures = mesh.texcoords.size() > 0;
+	mesh.has_normals = mesh.normals.size() > 0;
+	mesh.has_colors = has_vertex_colors;
 	mesh.bounds = bounds;
 	_materials = materials;
 }

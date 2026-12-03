@@ -15,6 +15,7 @@ set(SOURCES
 	simplify_edge.cpp
 	simplify_vcg.cpp
 	export_nxs.cpp
+	export_nxs5.cpp
 	adjacency.cpp
 	clustering.cpp
 	macro_clustering.cpp

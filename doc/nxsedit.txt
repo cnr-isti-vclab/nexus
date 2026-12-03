@@ -10,6 +10,8 @@ All operations generate a new nexus leaving the old one untouched.
 
 **-i**: prints info about the nexus: number of patches, bounding sphere, etc. The number of triangles and vertices includes all the resolutions, you can assume the highest resolution level holds half the total amount
 
+**-n**: prints per-node information, including the resolution of each texture used by the node when available
+
 **-o <FILE>**: filename of the nexus output file, .nxs is added automatically
 
 **-p <FILE>**: filename of the ply output file

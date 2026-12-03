@@ -136,10 +136,24 @@ struct Node {
 	uint64_t getSize() { return getEndOffset() - getBeginOffset(); }
 };
 
+struct Macronode {
+	uint64_t offset = 0;
+	uint32_t size = 0;
+	uint32_t nvert = 0;
+	uint32_t nface = 0;
+	float error = 0.0f;
+	Sphere sphere;
+	float tight_radius = 0.0f;
+	uint32_t first_macroedge = 0;
+	uint32_t first_micronode = 0;
+	uint32_t texture_width = 0;
+	uint32_t texture_height = 0;
+};
+
 struct Patch {
 	uint32_t node;             //destination node
 	uint32_t triangle_offset;  //end of the triangles in the node triangle list. //begin from previous patch.
-	uint32_t texture;          //index of the texture in the array of textures
+	uint32_t texture;          //NXS4 texture index; NXS5 edges use the owning node's texture
 };
 
 struct Texture {

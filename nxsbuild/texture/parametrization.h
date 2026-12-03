@@ -25,7 +25,7 @@ struct ParametrizationOptions {
 	float normal_seam_weight = 4.0f;
 	float texture_seam_weight = 0.5f;
 	float max_cost = 4.0f;
-	uint32_t max_iterations = 4;
+	uint32_t max_iterations = 1;
 };
 
 // Generates a new UV parametrization for a merged mesh using xatlas.

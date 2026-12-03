@@ -12,6 +12,7 @@ class MeshHierarchy;
 class MappedMesh;
 class MicroNode;
 class MacroNode;
+class BuildParameters;
 
 
 // Stub exporter for NXS format. Implementation will be expanded later.
@@ -20,8 +21,12 @@ public:
 	// Export mesh hierarchy to the given path. Returns true on success.
 	void export_nxs(MeshHierarchy& hierarchy,
 					const std::string& path,
+					const BuildParameters& parameters,
 					bool legacy = false,
 					bool macronodes = false);
+	void export_nxs5(MeshHierarchy& hierarchy,
+					 const std::string& path,
+					 const BuildParameters& parameters);
 private:
 
 	FILE *out = nullptr;

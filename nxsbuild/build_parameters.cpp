@@ -37,7 +37,7 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	// Format options
 	parser.addOption({{"n", "normals"}, "Force per-vertex normals"});
 	parser.addOption({"no-normals", "Don't store normals"});
-	parser.addOption({{"c", "colors"}, "Save vertex colors"});
+	parser.addOption({{"c", "colors"}, "Force per-vertex colors; missing colors are initialized to zero"});
 	parser.addOption({"no-colors", "Don't store colors"});
 	parser.addOption({"no-texcoords", "Don't store texture coordinates"});
 	parser.addOption({{"d", "deepzoom"}, "Save each node to separate file"});
@@ -56,6 +56,7 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	parser.addOption({"resume", "Resume build from existing levels.json in current directory"});
 	parser.addOption({"legacy", "Write version 2 Nexus files with planar vertex data"});
 	parser.addOption({"macronodes", "Export macronodes instead of micronodes to NXS"});
+	parser.addOption({"nxs5", "Write NXS5 with macronode and micronode hierarchies"});
 
 	// Add positional arguments
 	parser.addPositionalArgument("inputs", "Input mesh file(s)", "<input files>");
@@ -182,7 +183,8 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	// Resume flag
 	resume = parser.isSet("resume");
 	legacy = parser.isSet("legacy");
-	export_macronodes = parser.isSet("macronodes");
+	nxs5 = parser.isSet("nxs5");
+	export_macronodes = parser.isSet("macronodes") || nxs5;
 
 	if (inputs.isEmpty()) {
 		std::cerr << "Error: no input files specified\n";
@@ -207,6 +209,11 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 }
 
 bool BuildParameters::validate() const {
+	if (nxs5 && legacy) {
+		std::cerr << "Error: --nxs5 cannot be combined with --legacy\n";
+		return false;
+	}
+
 	// Validate node_faces range
 	if (faces_per_cluster < 64 || faces_per_cluster > 8192) {
 		std::cerr << "Error: faces per cluster must be between 64 and 8192\n";
@@ -270,6 +277,7 @@ void BuildParameters::printUsage() {
 	std::cout << "      --no-colors           Don't store colors\n";
 	std::cout << "      --no-texcoords        Don't store texture coordinates\n";
 	std::cout << "      --legacy              Write version 2 with planar vertex data\n";
+	std::cout << "      --nxs5                Write NXS5 with macro and micro hierarchies\n";
 	std::cout << "  -d, --deepzoom            Save each node to separate file\n\n";
 
 	std::cout << "Transform options:\n";
@@ -313,6 +321,7 @@ void BuildParameters::print() const {
 
 	if (use_greedy) nx::log << "  Using greedy clustering\n";
 	if (legacy) nx::log << "  Writing legacy version 2 planar vertex data\n";
+	if (nxs5) nx::log << "  Writing NXS5 macro and micro hierarchies\n";
 	nx::log << "  Threads: " << num_threads << "\n";
 	nx::log << "  Translate: (" << translate.x << ", " << translate.y << ", " << translate.z << ")\n";
 	nx::log << "  Scale: (" << scale.x << ", " << scale.y << ", " << scale.z << ")\n";

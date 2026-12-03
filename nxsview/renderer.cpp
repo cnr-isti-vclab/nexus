@@ -240,7 +240,7 @@ Traversal::Action Renderer::expand(HeapNode h) {
 			nx::Sphere sphere = node.tightSphere();
 			metric.getError(sphere, node.error, visible);
 			if(visible)
-				stats.instance_rendered += node.nvert/2;
+				stats.instance_rendered += nx->nodeVertexCount(h.node)/2;
 		}
 		locked.push_back(&token);
 		return EXPAND;
@@ -257,4 +257,3 @@ float Renderer::nodeError(uint32_t n, bool &visible) {
 	//vcg::Sphere3f sphere = node.tightSphere();
 	//return metric.getError(sphere, node.error, visible); //here we must use the saturated radius.
 }
-

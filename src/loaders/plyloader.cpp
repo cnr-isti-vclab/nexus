@@ -197,14 +197,12 @@ void PlyLoader::init() {
 		has_vertex_tex_coords = true;
 	}
 
-	//these calls will fail silently if no normal is present
-	if(!has_faces) { //skip normals for triangle mesh
-		error = pf.AddToRead(plyprop1[7]);
-		pf.AddToRead(plyprop1[8]);
-		pf.AddToRead(plyprop1[9]);
-		if(error == vcg::ply::E_NOERROR)
-			has_normals = true;
-	}
+	// These calls fail silently if no normal is present.
+	error = pf.AddToRead(plyprop1[7]);
+	pf.AddToRead(plyprop1[8]);
+	pf.AddToRead(plyprop1[9]);
+	if(error == vcg::ply::E_NOERROR)
+		has_normals = true;
 
 	pf.AddToRead(vindex[0]);
 	pf.AddToRead(vindex_uint[0]);
@@ -328,6 +326,8 @@ void PlyLoader::load(MappedMesh& mesh, std::vector<Material> &_materials) {
 		mesh.material_ids[i] = face.texNumber;
 	}
 	mesh.has_textures = has_textures;
+	mesh.has_normals = has_normals;
+	mesh.has_colors = has_colors;
 }
 
 }

@@ -19,6 +19,7 @@ for more details.
 
 #include "nexusdata.h"
 #include "qtnexusfile.h"
+#include "json.hpp"
 //#include <vcg/space/line3.h>
 //#include <vcg/space/intersection3.h>
 //#include <vcg/space/sphere3.h>
@@ -29,13 +30,97 @@ for more details.
 #include <random>
 //#endif
 
+#include <algorithm>
+#include <bit>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace std;
 //using namespace vcg;
 using namespace nx;
 
 namespace {
+
+constexpr char NXS5Magic[4] = {'n', 'x', 's', '\n'};
+constexpr uint32_t NXS5MacronodeRecordSize = 60;
+constexpr uint32_t NXS5EdgeRecordSize = 8;
+
+uint16_t readU16(const char *&data) {
+	const uint16_t value = static_cast<uint8_t>(data[0]) |
+		(static_cast<uint16_t>(static_cast<uint8_t>(data[1])) << 8);
+	data += 2;
+	return value;
+}
+
+uint32_t readU32(const char *&data) {
+	uint32_t value = 0;
+	for(int i = 0; i < 4; ++i)
+		value |= static_cast<uint32_t>(static_cast<uint8_t>(data[i])) << (i * 8);
+	data += 4;
+	return value;
+}
+
+uint64_t readU64(const char *&data) {
+	uint64_t value = 0;
+	for(int i = 0; i < 8; ++i)
+		value |= static_cast<uint64_t>(static_cast<uint8_t>(data[i])) << (i * 8);
+	data += 8;
+	return value;
+}
+
+float readF32(const char *&data) {
+	return std::bit_cast<float>(readU32(data));
+}
+
+int attributeComponent(const std::string& name, bool vertex) {
+	static const std::array<const char *, 8> vertex_names = {
+		"position", "normal", "color", "texcoord", "data0", "data1", "data2", "data3"
+	};
+	static const std::array<const char *, 8> face_names = {
+		"index", "normal", "color", "texcoord", "data0", "data1", "data2", "data3"
+	};
+	const auto& names = vertex ? vertex_names : face_names;
+	for(unsigned int i = 0; i < names.size(); ++i)
+		if(name == names[i])
+			return static_cast<int>(i);
+	return -1;
+}
+
+Attribute::Type attributeType(const std::string& type) {
+	if(type == "int8") return Attribute::BYTE;
+	if(type == "uint8") return Attribute::UNSIGNED_BYTE;
+	if(type == "int16") return Attribute::SHORT;
+	if(type == "uint16") return Attribute::UNSIGNED_SHORT;
+	if(type == "int32") return Attribute::INT;
+	if(type == "uint32") return Attribute::UNSIGNED_INT;
+	if(type == "float32") return Attribute::FLOAT;
+	if(type == "float64") return Attribute::DOUBLE;
+	throw std::runtime_error("unsupported NXS5 attribute type: " + type);
+}
+
+void parseSignature(const nlohmann::json& json, Signature& signature) {
+	const auto parseElement = [&](const char *key, bool vertex) {
+		const auto& attributes = json.at(key);
+		if(!attributes.is_array())
+			throw std::runtime_error(std::string("invalid NXS5 signature ") + key);
+		for(const auto& item : attributes) {
+			const int component = attributeComponent(item.at("name").get<std::string>(), vertex);
+			const unsigned int count = item.at("components").get<unsigned int>();
+			if(component < 0 || count == 0 || count > std::numeric_limits<uint8_t>::max())
+				throw std::runtime_error("invalid NXS5 signature component");
+			Attribute attribute(attributeType(item.at("type").get<std::string>()),
+								static_cast<uint8_t>(count));
+			if(vertex)
+				signature.vertex.setComponent(static_cast<unsigned int>(component), attribute);
+			else
+				signature.face.setComponent(static_cast<unsigned int>(component), attribute);
+		}
+	};
+
+	parseElement("vertex", true);
+	parseElement("face", false);
+	signature.flags = Signature::INTERLEAVED;
+}
 
 void validateHeader(const nx::Header &header) {
 	if(header.magic != NEXUS_FORMAT_MAGIC &&
@@ -110,6 +195,7 @@ void NexusData::flush() {
 				file->unmap((unsigned char *)data.memory);
 			data.memory = NULL;
 			data.memory_owned = false;
+			data.encoded_size = 0;
 		}
 	}
 	delete []nodes;
@@ -122,20 +208,104 @@ void NexusData::flush() {
 	nodedata = NULL;
 	delete []texturedata;
 	texturedata = NULL;
+	nxs5_macronodes.clear();
+	nxs5_index_offset = Header::serializedSize();
+	nxs5_minor_version = 0;
+	nxs5_base_color_slot = -1;
+	nxs5_texture_slot_count = 0;
 }
 
 void NexusData::loadHeader() {
+	char prefix[12];
+	if(!file->seek(0) || file->read(prefix, sizeof(prefix)) != sizeof(prefix))
+		throw std::runtime_error("could not read header, file too short");
+
+	if(std::memcmp(prefix, NXS5Magic, sizeof(NXS5Magic)) == 0) {
+		const char *cursor = prefix + 4;
+		const uint16_t major = readU16(cursor);
+		const uint16_t minor = readU16(cursor);
+		const uint32_t json_size = readU32(cursor);
+		if(major != 5 || minor > 1)
+			throw std::runtime_error("unsupported NXS5 version " + std::to_string(major) +
+								 "." + std::to_string(minor));
+		std::vector<char> buffer(12 + static_cast<size_t>(json_size));
+		std::memcpy(buffer.data(), prefix, sizeof(prefix));
+		if(json_size && file->read(buffer.data() + 12, json_size) != json_size)
+			throw std::runtime_error("could not read NXS5 JSON header");
+		loadHeader(buffer.data(), buffer.size());
+		return;
+	}
+
 	char buffer[Header::serializedSize()];
-	const int readed = file->read(buffer, Header::serializedSize());
-	if(readed != static_cast<int>(Header::serializedSize()))
+	if(!file->seek(0) || file->read(buffer, Header::serializedSize()) !=
+		static_cast<int>(Header::serializedSize()))
 		throw std::runtime_error("could not read header, file too short");
 	header.deserialize(buffer);
 	validateHeader(header);
+	nxs5_index_offset = Header::serializedSize();
 }
 
 void NexusData::loadHeader(char *buffer) {
+	loadHeader(buffer, Header::serializedSize());
+}
+
+void NexusData::loadHeader(const char *buffer, size_t buffer_size) {
+	nxs5_macronodes.clear();
+	nxs5_minor_version = 0;
+	nxs5_base_color_slot = -1;
+	nxs5_texture_slot_count = 0;
+	if(buffer_size >= 4 && std::memcmp(buffer, NXS5Magic, sizeof(NXS5Magic)) == 0) {
+		if(buffer_size < 12)
+			throw std::runtime_error("NXS5 header prefix is truncated");
+		const char *cursor = buffer + 4;
+		const uint16_t major = readU16(cursor);
+		const uint16_t minor = readU16(cursor);
+		const uint32_t json_size = readU32(cursor);
+		if(major != 5 || minor > 1)
+			throw std::runtime_error("unsupported NXS5 version " + std::to_string(major) +
+								 "." + std::to_string(minor));
+		nxs5_minor_version = minor;
+		if(json_size > buffer_size - 12)
+			throw std::runtime_error("NXS5 JSON header is truncated");
+
+		try {
+			const auto json = nlohmann::json::parse(buffer + 12, buffer + 12 + json_size);
+			header.magic = 0x0a73786e;
+			header.version = 5;
+			header.nvert = json.at("nvert").get<uint64_t>();
+			header.nface = json.at("nface").get<uint64_t>();
+			header.n_nodes = json.at("n_macronodes").get<uint32_t>();
+			header.n_patches = json.at("n_macroedges").get<uint32_t>();
+			header.n_textures = 0;
+			header.sphere = Sphere(Vector3f{0.0f, 0.0f, 0.0f}, 0.0f);
+			parseSignature(json.at("signature"), header.signature);
+
+			if(json.value("geometry_compression", std::string("none")) != "none")
+				throw std::runtime_error("compressed NXS5 geometry is not supported");
+			nxs5_base_color_slot = -1;
+			const auto& texture_slots = json.at("texture_slots");
+			if(!texture_slots.is_array())
+				throw std::runtime_error("invalid NXS5 texture slot list");
+			nxs5_texture_slot_count = static_cast<uint32_t>(texture_slots.size());
+			for(size_t i = 0; i < texture_slots.size(); ++i)
+				if(texture_slots[i].get<std::string>() == "base_color") {
+					nxs5_base_color_slot = static_cast<int>(i);
+					break;
+				}
+			if(nxs5_base_color_slot >= 0 && header.n_nodes)
+				header.n_textures = header.n_nodes - 1;
+			nxs5_index_offset = 12 + json_size;
+		} catch(const std::exception& error) {
+			throw std::runtime_error(std::string("invalid NXS5 JSON header: ") + error.what());
+		}
+		return;
+	}
+
+	if(buffer_size < Header::serializedSize())
+		throw std::runtime_error("could not read header, file too short");
 	header.deserialize(buffer);
 	validateHeader(header);
+	nxs5_index_offset = Header::serializedSize();
 }
 
 void NexusData::countRoots() {
@@ -149,9 +319,24 @@ void NexusData::countRoots() {
 }
 
 uint64_t NexusData::indexSize() {
+	if(header.version == 5)
+		return static_cast<uint64_t>(header.n_nodes) * NXS5MacronodeRecordSize +
+			   static_cast<uint64_t>(header.n_patches) * NXS5EdgeRecordSize;
 	return header.n_nodes * sizeof(Node) +
 			header.n_patches * sizeof(Patch) +
 			header.n_textures * sizeof(Texture);
+}
+
+uint32_t NexusData::nodeVertexCount(uint32_t node) const {
+	if(header.version == 5)
+		return nxs5_macronodes.at(node).nvert;
+	return nodes[node].nvert;
+}
+
+uint32_t NexusData::nodeFaceCount(uint32_t node) const {
+	if(header.version == 5)
+		return nxs5_macronodes.at(node).nface;
+	return nodes[node].nface;
 }
 
 void NexusData::initIndex() {
@@ -164,6 +349,18 @@ void NexusData::initIndex() {
 }
 
 void NexusData::loadIndex() {
+	if(header.version == 5) {
+		const uint64_t bytes = indexSize();
+		if(bytes > std::numeric_limits<size_t>::max())
+			throw std::runtime_error("NXS5 index is too large to load");
+		std::vector<char> buffer(static_cast<size_t>(bytes));
+		if(!file->seek(nxs5_index_offset) ||
+		   file->read(buffer.data(), buffer.size()) != static_cast<long long>(buffer.size()))
+			throw std::runtime_error("could not read NXS5 DAG tables");
+		loadIndex(buffer.data());
+		return;
+	}
+
 	initIndex();
 
 	//fread(nodes, sizeof(Node), header.n_nodes, file);
@@ -177,6 +374,108 @@ void NexusData::loadIndex() {
 
 void NexusData::loadIndex(char *buffer) {
 	initIndex();
+	if(header.version == 5) {
+		std::memset(nodes, 0, sizeof(Node) * header.n_nodes);
+		nxs5_macronodes.resize(header.n_nodes);
+		const char *cursor = buffer;
+		for(uint32_t i = 0; i < header.n_nodes; ++i) {
+			Macronode& record = nxs5_macronodes[i];
+			record.offset = readU64(cursor);
+			record.size = readU32(cursor);
+			record.nvert = readU32(cursor);
+			record.nface = readU32(cursor);
+			record.error = readF32(cursor);
+			const float x = readF32(cursor);
+			const float y = readF32(cursor);
+			const float z = readF32(cursor);
+			const float radius = readF32(cursor);
+			record.sphere = Sphere(Vector3f{x, y, z}, radius);
+			record.tight_radius = readF32(cursor);
+			record.first_macroedge = readU32(cursor);
+			record.first_micronode = readU32(cursor);
+			record.texture_width = readU32(cursor);
+			record.texture_height = readU32(cursor);
+
+			Node& node = nodes[i];
+			node.nvert = static_cast<uint16_t>(std::min<uint32_t>(
+				record.nvert, std::numeric_limits<uint16_t>::max()));
+			node.nface = static_cast<uint16_t>(std::min<uint32_t>(
+				record.nface, std::numeric_limits<uint16_t>::max()));
+			node.error = record.error;
+			node.sphere = record.sphere;
+			node.tight_radius = record.tight_radius;
+			node.first_patch = record.first_macroedge;
+			if(record.first_macroedge > header.n_patches ||
+			   (i && record.first_macroedge < nxs5_macronodes[i - 1].first_macroedge))
+				throw std::runtime_error("invalid NXS5 macronode edge range");
+			if(i < header.n_nodes - 1 && record.size == 0)
+				throw std::runtime_error("NXS5 macronode has an empty payload");
+			if(header.n_textures && i < header.n_nodes - 1) {
+				if(record.texture_width > static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+				   record.texture_height > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+					throw std::runtime_error("NXS5 texture dimensions are too large");
+				texturedata[i].width = record.texture_width;
+				texturedata[i].height = record.texture_height;
+				textures[i].matrix[0] = 1.0f;
+				textures[i].matrix[5] = 1.0f;
+				textures[i].matrix[10] = 1.0f;
+				textures[i].matrix[15] = 1.0f;
+			}
+		}
+		if(!header.n_nodes ||
+		   nxs5_macronodes.back().first_macroedge != header.n_patches)
+			throw std::runtime_error("invalid NXS5 macronode sentinel");
+
+		for(uint32_t i = 0; i < header.n_patches; ++i) {
+			const uint32_t target = readU32(cursor);
+			const uint32_t triangle_end = readU32(cursor);
+			const uint32_t source_node = static_cast<uint32_t>(
+				std::upper_bound(nxs5_macronodes.begin(), nxs5_macronodes.end(),
+								 i, [](uint32_t edge, const Macronode& record) {
+									 return edge < record.first_macroedge;
+								 }) - nxs5_macronodes.begin() - 1);
+			if(target != std::numeric_limits<uint32_t>::max() &&
+			   target >= header.n_nodes - 1)
+				throw std::runtime_error("NXS5 edge references an invalid macronode");
+			patches[i].node = target == std::numeric_limits<uint32_t>::max()
+				? header.n_nodes - 1 : target;
+			patches[i].triangle_offset = triangle_end;
+			patches[i].texture = header.n_textures ? source_node : 0xffffffff;
+		}
+
+		float min_x = std::numeric_limits<float>::max();
+		float min_y = std::numeric_limits<float>::max();
+		float min_z = std::numeric_limits<float>::max();
+		float max_x = std::numeric_limits<float>::lowest();
+		float max_y = std::numeric_limits<float>::lowest();
+		float max_z = std::numeric_limits<float>::lowest();
+		for(uint32_t i = 0; i + 1 < header.n_nodes; ++i) {
+			const Sphere& sphere = nxs5_macronodes[i].sphere;
+			min_x = std::min(min_x, sphere.Center().x - sphere.Radius());
+			min_y = std::min(min_y, sphere.Center().y - sphere.Radius());
+			min_z = std::min(min_z, sphere.Center().z - sphere.Radius());
+			max_x = std::max(max_x, sphere.Center().x + sphere.Radius());
+			max_y = std::max(max_y, sphere.Center().y + sphere.Radius());
+			max_z = std::max(max_z, sphere.Center().z + sphere.Radius());
+		}
+		if(header.n_nodes > 1) {
+			const Vector3f center{(min_x + max_x) * 0.5f,
+								 (min_y + max_y) * 0.5f,
+								 (min_z + max_z) * 0.5f};
+			float radius = 0.0f;
+			for(uint32_t i = 0; i + 1 < header.n_nodes; ++i) {
+				const Sphere& sphere = nxs5_macronodes[i].sphere;
+				const float dx = center.x - sphere.Center().x;
+				const float dy = center.y - sphere.Center().y;
+				const float dz = center.z - sphere.Center().z;
+				radius = std::max(radius, std::sqrt(dx * dx + dy * dy + dz * dz) +
+										 sphere.Radius());
+			}
+			header.sphere = Sphere(center, radius);
+		}
+		countRoots();
+		return;
+	}
 
 	uint32_t size = sizeof(Node)*header.n_nodes;
 	memcpy(nodes, buffer, size);
@@ -193,11 +492,111 @@ void NexusData::loadIndex(char *buffer) {
 }
 
 uint32_t NexusData::size(uint32_t node) {
+	if(header.version == 5)
+		return nxs5_macronodes.at(node).size;
 	return nodes[node].getSize();
+}
+
+uint64_t NexusData::loadNxs5Node(
+	uint32_t n, const std::function<void(uint64_t, char *, size_t)>& read) {
+	if(header.version != 5 || n + 1 >= header.n_nodes)
+		throw std::runtime_error("invalid NXS5 macronode index");
+	const Macronode& record = nxs5_macronodes[n];
+	if(record.size < 8 || !read)
+		throw std::runtime_error("invalid NXS5 macronode payload size");
+
+	auto read_at = [&](size_t relative_offset, char *destination, size_t count) {
+		if(relative_offset > record.size || count > record.size - relative_offset ||
+		   record.offset > std::numeric_limits<uint64_t>::max() - relative_offset)
+			throw std::runtime_error("NXS5 macronode payload range is out of bounds");
+		read(record.offset + relative_offset, destination, count);
+	};
+
+	char size_buffer[4];
+	read_at(0, size_buffer, sizeof(size_buffer));
+	const char *size_cursor = size_buffer;
+	const uint32_t geometry_size = readU32(size_cursor);
+	const uint64_t expected_geometry_size =
+		static_cast<uint64_t>(nodeVertexCount(n)) * header.signature.vertex.vertexSize() +
+		static_cast<uint64_t>(nodeFaceCount(n)) * header.signature.face.size();
+	if(geometry_size != expected_geometry_size ||
+	   geometry_size > record.size - 8)
+		throw std::runtime_error("invalid NXS5 geometry size");
+
+	std::vector<char> geometry(geometry_size);
+	read_at(4, geometry.data(), geometry.size());
+	read_at(4 + geometry_size, size_buffer, sizeof(size_buffer));
+	size_cursor = size_buffer;
+	const uint32_t dag_size = readU32(size_cursor);
+	if(dag_size > record.size - 8 - geometry_size)
+		throw std::runtime_error("invalid NXS5 micronode DAG size");
+
+	std::vector<char> base_color_data;
+	size_t relative_texture_offset = 8 + geometry_size + dag_size;
+	// Texture slots are serialized in the order declared by the JSON header. The
+	// selected base-color slot is enough for the current viewer.
+	for(uint32_t slot = 0; slot < nxs5_texture_slot_count; ++slot) {
+		if(relative_texture_offset > record.size ||
+		   record.size - relative_texture_offset < sizeof(size_buffer))
+			throw std::runtime_error("truncated NXS5 texture size");
+		read_at(relative_texture_offset, size_buffer, sizeof(size_buffer));
+		size_cursor = size_buffer;
+		const uint32_t encoded_size = readU32(size_cursor);
+		relative_texture_offset += sizeof(size_buffer);
+		if(encoded_size > record.size - relative_texture_offset)
+			throw std::runtime_error("truncated NXS5 texture data");
+		if(static_cast<int>(slot) == nxs5_base_color_slot) {
+			base_color_data.resize(encoded_size);
+			read_at(relative_texture_offset, base_color_data.data(), base_color_data.size());
+		}
+		relative_texture_offset += encoded_size;
+	}
+
+	if(relative_texture_offset != record.size)
+		throw std::runtime_error("NXS5 texture slot count does not match the payload");
+
+	NodeData& node_data = nodedata[n];
+	if(node_data.memory)
+		throw std::runtime_error("NXS5 macronode is already loaded");
+	node_data.memory = new char[geometry_size];
+	std::memcpy(node_data.memory, geometry.data(), geometry_size);
+	node_data.memory_owned = true;
+
+	uint64_t memory_size = expected_geometry_size;
+	Node& node = nodes[n];
+	for(uint32_t p = node.first_patch; p < node.last_patch(); ++p) {
+		const uint32_t texture_index = patches[p].texture;
+		if(texture_index == 0xffffffff)
+			continue;
+		TextureData& data = texturedata[texture_index];
+		std::lock_guard<std::mutex> texture_locker(data.mutex);
+		++data.count_ram;
+		if(data.count_ram > 1)
+			continue;
+		if(base_color_data.empty())
+			throw std::runtime_error("NXS5 base-color texture is missing");
+		data.memory = new char[base_color_data.size()];
+		std::memcpy(data.memory, base_color_data.data(), base_color_data.size());
+		data.memory_owned = true;
+		data.encoded_size = static_cast<uint32_t>(base_color_data.size());
+		loadImageFromData(data, texture_index);
+		memory_size += static_cast<uint64_t>(data.width) * data.height * 4;
+	}
+	return memory_size;
 }
 
 
 uint64_t NexusData::loadRam(uint32_t n) {
+	if(header.version == 5) {
+		if(n + 1 >= header.n_nodes)
+			throw std::runtime_error("invalid NXS5 macronode index");
+		return loadNxs5Node(n, [this](uint64_t offset, char *destination, size_t count) {
+			std::lock_guard<std::mutex> file_locker(file_mutex);
+			if(!file->seek(offset) ||
+			   file->read(destination, count) != static_cast<long long>(count))
+				throw std::runtime_error("could not read NXS5 macronode payload");
+		});
+	}
 
 	Signature &sign = header.signature;
 	if(sign.flags & Signature::MECO)
@@ -403,8 +802,8 @@ uint64_t NexusData::dropRam(uint32_t n, bool write) {
 	data.memory_owned = false;
 
 	//report RAM size for compressed meshes.
-	uint32_t size = node.nvert * sign.vertex.vertexSize() +
-				node.nface * sign.face.size();
+	uint64_t size = static_cast<uint64_t>(nodeVertexCount(n)) * sign.vertex.vertexSize() +
+				nodeFaceCount(n) * sign.face.size();
 
 	if(header.n_textures) {
 		for(uint32_t p = node.first_patch; p < node.last_patch(); p++) {
@@ -415,7 +814,10 @@ uint64_t NexusData::dropRam(uint32_t n, bool write) {
 			std::lock_guard<std::mutex> texture_locker(tdata.mutex);
 			tdata.count_ram--;
 			if(tdata.count_ram != 0) continue;
-			if(tdata.memory_owned) {
+			if(!tdata.memory) {
+				tdata.memory_owned = false;
+				tdata.encoded_size = 0;
+			} else if(tdata.memory_owned) {
 				delete []tdata.memory;
 			} else if(sign.isDeepzoom()) {
 				std::lock_guard<std::mutex> file_locker(file_mutex);
@@ -427,6 +829,7 @@ uint64_t NexusData::dropRam(uint32_t n, bool write) {
 
 			tdata.memory = NULL;
 			tdata.memory_owned = false;
+			tdata.encoded_size = 0;
 			size += tdata.width*tdata.height*4;
 		}
 	}
@@ -512,4 +915,3 @@ bool NexusData::intersects(nx::Ray3 &ray, float &distance) {
 	distance = sqrt(distance);
 	return hit;
 }
-

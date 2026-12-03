@@ -22,6 +22,8 @@ for more details.
 #include "globalgl.h"
 #include "../src/core/qtnexusfile.h"
 #include <QImage>
+#include <limits>
+#include <stdexcept>
 
 using namespace nx;
 
@@ -120,6 +122,42 @@ void Nexus::loadIndex(char *buffer) {
 }
 void nx::Nexus::loadImageFromData(nx::TextureData& data, int t)
 {
+	if(header.version == 5) {
+		if(!data.memory || !data.encoded_size ||
+		   data.encoded_size > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+			throw std::runtime_error("invalid NXS5 encoded texture data");
+		QImage img;
+		if(!img.loadFromData(reinterpret_cast<const uchar *>(data.memory),
+							 static_cast<int>(data.encoded_size)))
+			throw std::runtime_error("failed loading NXS5 texture");
+		if(img.width() != static_cast<int>(data.width) ||
+		   img.height() != static_cast<int>(data.height))
+			throw std::runtime_error("NXS5 texture dimensions do not match the macronode record");
+		img = img.convertToFormat(QImage::Format_RGBA8888);
+		if(img.isNull())
+			throw std::runtime_error("could not convert NXS5 texture to RGBA");
+		const int width = img.width();
+		const int height = img.height();
+		const size_t line_size = static_cast<size_t>(width) * 4;
+		if(height && line_size > std::numeric_limits<size_t>::max() /
+			static_cast<size_t>(height))
+			throw std::runtime_error("NXS5 texture dimensions overflow memory size");
+		const size_t image_size = line_size * static_cast<size_t>(height);
+		char *rgba_data = new char[image_size];
+		if(data.memory_owned)
+			delete []data.memory;
+		data.memory = rgba_data;
+		data.memory_owned = true;
+		data.encoded_size = 0;
+		data.width = static_cast<uint32_t>(width);
+		data.height = static_cast<uint32_t>(height);
+		for(int y = 0; y < height; ++y) {
+			char *destination = data.memory + line_size * (height - y - 1);
+			memcpy(destination, img.scanLine(y), line_size);
+		}
+		return;
+	}
+
 	Texture& texture = textures[t];
 	if(header.signature.isDeepzoom()) {
 		std::lock_guard<std::mutex> file_locker(file_mutex);
@@ -199,8 +237,8 @@ uint64_t Nexus::loadGpu(uint32_t n) {
 	Node &node = nodes[n];
 
 	Signature &sig = header.signature;
-	uint32_t vertex_size = node.nvert*sig.vertex.vertexSize();
-	uint32_t face_size = node.nface*sig.face.size();
+	uint32_t vertex_size = nodeVertexCount(n)*sig.vertex.vertexSize();
+	uint32_t face_size = nodeFaceCount(n)*sig.face.size();
 
 	char *vertex_start = data.memory;
 	char *face_start = vertex_start + vertex_size;
@@ -212,7 +250,7 @@ uint64_t Nexus::loadGpu(uint32_t n) {
 	gl->glBindBuffer(GL_ARRAY_BUFFER, data.vbo);
 	gl->glBufferData(GL_ARRAY_BUFFER, vertex_size, vertex_start, GL_STATIC_DRAW);
 
-	if(node.nface) {
+	if(nodeFaceCount(n)) {
 		gl->glGenBuffers(1, (GLuint *)(&(data.fbo)));
 		gl->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.fbo);
 		gl->glBufferData(GL_ELEMENT_ARRAY_BUFFER, face_size, face_start, GL_STATIC_DRAW);
@@ -285,14 +323,14 @@ uint64_t Nexus::dropGpu(uint32_t n) {
 #ifndef NO_OPENGL
 	auto *gl = currentGLFunctions();
 	gl->glDeleteBuffers(1, (GLuint *)(&(data.vbo)));
-	if(node.nface)
+	if(nodeFaceCount(n))
 		gl->glDeleteBuffers(1, (GLuint *)(&(data.fbo)));
 #endif
 	data.vbo = data.fbo = 0;
 
 	Signature &sig = header.signature;
-	uint32_t vertex_size = node.nvert*sig.vertex.vertexSize();
-	uint32_t face_size = node.nface*sig.face.size();
+	uint32_t vertex_size = nodeVertexCount(n)*sig.vertex.vertexSize();
+	uint32_t face_size = nodeFaceCount(n)*sig.face.size();
 	int size = vertex_size + face_size;
 
 	if(header.n_textures) {

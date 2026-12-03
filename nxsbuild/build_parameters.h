@@ -53,13 +53,14 @@ public:
 	// Format options
 	bool normals = false;            // Force per-vertex normals
 	bool no_normals = false;         // Don't store normals
-	bool colors = false;             // Save vertex colors
+	bool colors = false;             // Force vertex colors, zero-initialized when absent
 	bool no_colors = false;          // Don't store colors
 	bool no_texcoords = false;       // Don't store texture coordinates
 
 	bool deepzoom = false;           // Save each node to separate file
 	bool legacy = false;             // Write version 2 planar vertex data
 	bool export_macronodes = false;  // Export macronodes instead of micronodes to NXS
+	bool nxs5 = false;               // Write NXS5 with macro and micro hierarchies
 
 	// Transform options
 	Vector3d translate = {0.0, 0.0, 0.0}; // New origin

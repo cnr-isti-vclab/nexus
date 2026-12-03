@@ -849,7 +849,10 @@ void MeshHierarchy::initialize(MappedMesh *base_mesh, std::vector<Material> &_ma
 
 	nx::spatial_sort_mesh(*base_mesh);
 	nx::compute_adjacency(*base_mesh);
-	recompute_normals(*base_mesh);
+	if(base_mesh->normals.empty())
+		recompute_normals(*base_mesh);
+	else
+		base_mesh->has_normals = true;
 	validate_normals_for_mapped_mesh(*base_mesh, "initial");
 
 	levels.push_back(base_mesh);

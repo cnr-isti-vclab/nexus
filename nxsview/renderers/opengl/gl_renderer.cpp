@@ -194,7 +194,8 @@ void GLRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
 			++stats.frustum_culled;
 			continue;
 		}
-		if(cone_culling && node.cone.Backface(sphere, metric.frustum.viewPoint()))
+		if(nexus->header.version != 5 && cone_culling &&
+		   node.cone.Backface(sphere, metric.frustum.viewPoint()))
 			continue;
 
 		NodeData &data = nexus->nodedata[nodeIndex];
@@ -226,9 +227,9 @@ void GLRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
 				? Rgba8{255, 255, 255, 255}
 				: meshColor;
 			program.setUniformValue("uBaseColor", rgbaVector(pointColor));
-			gl->glDrawArrays(GL_POINTS, 0, node.nvert);
+			gl->glDrawArrays(GL_POINTS, 0, nexus->nodeVertexCount(nodeIndex));
 			++stats.patch_rendered;
-			stats.instance_rendered += node.nvert;
+			stats.instance_rendered += nexus->nodeVertexCount(nodeIndex);
 			continue;
 		}
 

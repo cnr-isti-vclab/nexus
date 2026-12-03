@@ -3,6 +3,7 @@
 #include <iostream>
 #include <assert.h>
 #include <limits>
+#include <stdexcept>
 #include "../src/core/log.h"
 
 
@@ -98,6 +99,10 @@ std::vector<Index> spatial_sort_positions(MappedMesh& mesh) {
 	if (num_positions == 0) {
 		return std::vector<Index>();
 	}
+	const bool has_colors = !mesh.colors.empty();
+	if (has_colors && mesh.colors.size() != num_positions)
+		throw std::runtime_error("Spatial sort: color count does not match position count");
+
 	Aabb &bounds = mesh.bounds;
 	bounds.max = bounds.min = mesh.positions[0];
 	for (Index i = 0; i < num_positions; ++i) {
@@ -144,6 +149,9 @@ std::vector<Index> spatial_sort_positions(MappedMesh& mesh) {
 	// if their Euclidean distance is within `eps`.
 	std::vector<Vector3f> unique_positions;
 	unique_positions.reserve(num_positions);
+	std::vector<Rgba8> unique_colors;
+	if (has_colors)
+		unique_colors.reserve(num_positions);
 
 	// eps relative to spatial extent
 	float eps = std::max(1e-9f, max_dim * 1e-6f);
@@ -160,23 +168,32 @@ std::vector<Index> spatial_sort_positions(MappedMesh& mesh) {
 		// match against any previously created unique position.
 		if (sorted_idx > 0 && pairs[sorted_idx].code == pairs[sorted_idx - 1].code) {
 			uint64_t code = pairs[sorted_idx].code;
-			Index k = static_cast<int64_t>(sorted_idx) - 1;
-			while (k >= 0 && pairs[k].code == code) {
-				Index earlier_old = pairs[static_cast<size_t>(k)].index;
+			size_t k = sorted_idx;
+			while (k > 0) {
+				--k;
+				if (pairs[k].code != code)
+					break;
+				Index earlier_old = pairs[k].index;
 				Index mapped = remap[earlier_old];
 				
 				const Vector3f& cand = unique_positions[mapped];
-				if(cand == p) {
+				const bool same_color = !has_colors ||
+					(mesh.colors[old_idx].r == unique_colors[mapped].r &&
+					 mesh.colors[old_idx].g == unique_colors[mapped].g &&
+					 mesh.colors[old_idx].b == unique_colors[mapped].b &&
+					 mesh.colors[old_idx].a == unique_colors[mapped].a);
+				if(cand == p && same_color) {
 					remap[old_idx] = mapped;
 					merged = true;
 					break;
 				}
-				--k;
 			}
 		}
 
 		if (!merged) {
 			unique_positions.push_back(p);
+			if (has_colors)
+				unique_colors.push_back(mesh.colors[old_idx]);
 			remap[old_idx] = unique_count;
 			++unique_count;
 		}
@@ -187,6 +204,10 @@ std::vector<Index> spatial_sort_positions(MappedMesh& mesh) {
 	mesh.positions.resize(unique_count);
 	for (Index i = 0; i < unique_count; ++i) {
 		mesh.positions[i] = unique_positions[i];
+	}
+	if (has_colors) {
+		mesh.colors.resize(unique_count);
+		std::copy(unique_colors.begin(), unique_colors.end(), mesh.colors.data());
 	}
 
 	nx::debug << "Spatial sort complete." << std::endl;
