@@ -1054,9 +1054,9 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	next_mesh.macronodes = create_macronodes_metis(next_mesh, params.macro_node_faces);
 	if (next_mesh.has_textures) {
 		if (params.export_macronodes)
-			reparametrize_macronodes(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
+			reparametrize_macronodes(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio, current_level);
 		else
-			reparametrize_clusters(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio);
+			reparametrize_clusters(mesh, next_mesh, texture_slots, materials, high_triangle_texel_ratio, current_level);
 	}
 
 	for(size_t i = 0; i < next_mesh.wedges.size(); i++) {
@@ -1068,7 +1068,7 @@ void MeshHierarchy::process_level(MappedMesh& mesh, MappedMesh& next_mesh, const
 	//TODO make sure normals are empty until we compute them.
 
 	// export to the ply by cluster and by node
-	if(1){
+	if(0){
 		const std::filesystem::path out_dir = std::filesystem::current_path();
 		const std::string level_tag = "level_" + std::to_string(current_level);
 		export_ply(next_mesh, out_dir / (level_tag + "_clusters.ply"), ColoringMode::ByCluster);

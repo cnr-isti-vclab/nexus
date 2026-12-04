@@ -82,6 +82,15 @@ add_executable(nxsbuild ${SOURCES} ${HEADERS}
 	"${VCGDIR}/wrap/ply/plylib.h"
 )
 
+# Avoid an unoptimized nxsbuild when a single-config generator has no build type.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+	if(MSVC)
+		target_compile_options(nxsbuild PRIVATE /O2)
+	else()
+		target_compile_options(nxsbuild PRIVATE -O2)
+	endif()
+endif()
+
 find_package(Qt6 COMPONENTS Core Gui REQUIRED)
 find_package(JPEG REQUIRED)
 find_package(PNG REQUIRED)

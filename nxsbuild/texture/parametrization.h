@@ -28,11 +28,18 @@ struct ParametrizationOptions {
 	uint32_t max_iterations = 1;
 };
 
+struct ParametrizationMetrics {
+	double normalized_rms_stretch = 0.0; // 1 is isometric; higher values indicate more distortion.
+	uint32_t chart_count = 0;
+	double texture_occupancy = 0.0;
+};
+
 // Generates a new UV parametrization for a merged mesh using xatlas.
-// If out_texcoords is provided, it will be filled with the generated UVs indexed by wedge.t.
+// If metrics is provided, it receives the chart quality, chart count, and texture occupancy.
 // Returns true on success, false on failure (mesh is left with best-effort UVs).
 bool create_parametrization(NodeMesh& mesh,
-	const ParametrizationOptions& options = {});
+	const ParametrizationOptions& options = {},
+	ParametrizationMetrics* metrics = nullptr);
 
 void rasterize_initial(TextureCache& texture_cache, const std::vector<Material>& materials, NodeMesh &source, NodeMesh &destination, int tex_res);
 void reparametrize_initial_clusters(MappedMesh& mesh, std::vector<Material> &materials);
@@ -41,11 +48,13 @@ void reparametrize_clusters(MappedMesh& mesh,
 	MappedMesh& next_mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,
-	bool halve_tex_res);
+	bool halve_tex_res,
+	int hierarchy_level);
 void reparametrize_macronodes(MappedMesh& mesh,
 	MappedMesh& next_mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,
-	bool halve_tex_res);
+	bool halve_tex_res,
+	int hierarchy_level);
 
 } // namespace nx

@@ -45,6 +45,9 @@ Copyright (c) 2012 Brandon Pelfrey
 #include <mutex>
 #include <thread>
 #include <assert.h>
+#if XA_PROFILE
+#include <chrono>
+#endif
 #include <float.h> // FLT_MAX
 #include <limits.h>
 #include <math.h>
@@ -64,12 +67,9 @@ Copyright (c) 2012 Brandon Pelfrey
 #ifndef XA_PROFILE
 #define XA_PROFILE 0
 #endif
-#if XA_PROFILE
-#include <chrono>
-#endif
 
 #ifndef XA_MULTITHREADED
-#define XA_MULTITHREADED 1
+#define XA_MULTITHREADED 0
 #endif
 
 #define XA_STR(x) #x
@@ -173,7 +173,7 @@ typedef uint64_t Duration;
 
 #define XA_PROFILE_START(var) const std::chrono::time_point<std::chrono::high_resolution_clock> var##Start = std::chrono::high_resolution_clock::now();
 #define XA_PROFILE_END(var) internal::s_profile.var += uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now() - var##Start).count());
-#define XA_PROFILE_PRINT_AND_RESET(label, var) XA_PRINT("%s%.2f seconds (%g ms)\n", label, internal::durationToSeconds(internal::s_profile.var), internal::durationToMs(internal::s_profile.var)); internal::s_profile.var = 0u;
+#define XA_PROFILE_PRINT_AND_RESET(label, var) XA_PRINT_WARNING("%s%.2f seconds (%g ms)\n", label, internal::durationToSeconds(internal::s_profile.var), internal::durationToMs(internal::s_profile.var)); internal::s_profile.var = 0u;
 #define XA_PROFILE_ALLOC 0
 
 struct ProfileData
@@ -5393,6 +5393,7 @@ private:
 		Array<uint32_t> failedPlanarRegions;
 		CostQueue candidates;
 		uint32_t seed;
+		uint32_t facesAtLastReprojection = 0;
 	};
 
 	void placeSeeds(float threshold)
@@ -5682,10 +5683,10 @@ private:
 		return parametricArea < 0.0f;
 	}
 
-	void parameterizeChart(const Chart *chart)
+	void parameterizeChart(const Chart *chart, uint32_t firstFace = 0)
 	{
 		const uint32_t faceCount = chart->faces.size();
-		for (uint32_t i = 0; i < faceCount; i++) {
+		for (uint32_t i = firstFace; i < faceCount; i++) {
 			const uint32_t face = chart->faces[i];
 			for (uint32_t j = 0; j < 3; j++) {
 				const uint32_t offset = face * 3 + j;
@@ -5696,30 +5697,47 @@ private:
 	}
 
 	// m_faceCharts for the chart faces must be set to the chart ID. Needed to compute boundary edges.
-	bool isChartParameterizationValid(const Chart *chart)
+	bool isChartParameterizationValid(const Chart *chart, uint32_t firstFace = 0)
 	{
 		const uint32_t faceCount = chart->faces.size();
-		// Check for flipped faces in the parameterization. OK if all are flipped.
-		uint32_t flippedFaceCount = 0;
-		for (uint32_t i = 0; i < faceCount; i++) {
-			if (isFaceFlipped(chart->faces[i]))
-				flippedFaceCount++;
+		// Check the added faces for flips, preserving the chart's orientation.
+		if (firstFace == 0) {
+			uint32_t flippedFaceCount = 0;
+			for (uint32_t i = 0; i < faceCount; i++) {
+				if (isFaceFlipped(chart->faces[i]))
+					flippedFaceCount++;
+			}
+			if (flippedFaceCount != 0 && flippedFaceCount != faceCount)
+				return false;
+		} else {
+			const bool firstFaceFlipped = isFaceFlipped(chart->faces[0]);
+			for (uint32_t i = firstFace; i < faceCount; i++) {
+				if (isFaceFlipped(chart->faces[i]) != firstFaceFlipped)
+					return false;
+			}
 		}
-		if (flippedFaceCount != 0 && flippedFaceCount != faceCount)
-			return false;
 		// Check for boundary intersection in the parameterization.
 		XA_PROFILE_START(clusteredChartsPlaceSeedsBoundaryIntersection)
 		XA_PROFILE_START(clusteredChartsGrowBoundaryIntersection)
 		m_boundaryGrid.reset(m_texcoords);
+		Array<uint32_t> addedBoundaryEdges(MemTag::SegmentAtlasChartFaces);
 		for (uint32_t i = 0; i < faceCount; i++) {
 			const uint32_t f = chart->faces[i];
 			for (uint32_t j = 0; j < 3; j++) {
 				const uint32_t edge = f * 3 + j;
-				if (isChartBoundaryEdge(chart, edge))
+				if (isChartBoundaryEdge(chart, edge)) {
 					m_boundaryGrid.append(edge);
+					if (i >= firstFace)
+						addedBoundaryEdges.push_back(edge);
+				}
 			}
 		}
-		const bool intersection = m_boundaryGrid.intersect(m_data.mesh->epsilon());
+		bool intersection = false;
+		if (firstFace == 0) {
+			intersection = m_boundaryGrid.intersect(m_data.mesh->epsilon());
+		} else if (!addedBoundaryEdges.isEmpty()) {
+			intersection = m_boundaryGrid.intersect(m_data.mesh->epsilon(), ConstArrayView<uint32_t>(addedBoundaryEdges));
+		}
 #if XA_PROFILE
 		if (m_placingSeeds)
 			XA_PROFILE_END(clusteredChartsPlaceSeedsBoundaryIntersection)
@@ -5745,8 +5763,8 @@ private:
 			coplanarFace = m_planarCharts.nextRegionFace(coplanarFace);
 		}
 		const uint32_t faceCount = chart->faces.size();
-		// Compute basis.
 		Basis basis;
+		bool reproject = firstFace;
 		if (firstFace) {
 			// Use the first face normal.
 			// Use any edge as the tangent vector.
@@ -5754,28 +5772,45 @@ private:
 			basis.tangent = normalize(m_data.mesh->position(m_data.mesh->vertexAt(face * 3 + 0)) - m_data.mesh->position(m_data.mesh->vertexAt(face * 3 + 1)));
 			basis.bitangent = cross(basis.normal, basis.tangent);
 		} else {
-			// Use best fit normal.
-			if (!computeChartBasis(chart, &basis)) {
-				chart->faces.resize(oldFaceCount);
-				return false;
+			const uint32_t reprojectionInterval =
+				static_cast<uint32_t>(ceil(sqrt(static_cast<double>(faceCount))));
+			reproject = faceCount - chart->facesAtLastReprojection >= reprojectionInterval;
+			if (reproject) {
+				// Refit the plane only after enough faces have been added.
+				if (!computeChartBasis(chart, &basis)) {
+					chart->faces.resize(oldFaceCount);
+					return false;
+				}
+				if (dot(basis.normal, m_data.faceNormals[face]) < 0.0f) // Flip normal if oriented in the wrong direction.
+					basis.normal = -basis.normal;
 			}
-			if (dot(basis.normal, m_data.faceNormals[face]) < 0.0f) // Flip normal if oriented in the wrong direction.
-				basis.normal = -basis.normal;
 		}
-		if (!firstFace) {
-			// Compute orthogonal parameterization and check that it is valid.
-			parameterizeChart(chart);
+
+		if (firstFace) {
+			chart->basis = basis;
+			parameterizeChart(chart, oldFaceCount);
+			chart->facesAtLastReprojection = faceCount;
+		} else {
+			const Basis previousBasis = chart->basis;
+			if (reproject)
+				chart->basis = basis;
+			parameterizeChart(chart, reproject ? 0 : oldFaceCount);
 			for (uint32_t i = oldFaceCount; i < faceCount; i++)
 				m_faceCharts[chart->faces[i]] = chart->id;
-			if (!isChartParameterizationValid(chart)) {
+			if (!isChartParameterizationValid(chart, reproject ? 0 : oldFaceCount)) {
 				for (uint32_t i = oldFaceCount; i < faceCount; i++)
 					m_faceCharts[chart->faces[i]] = -1;
 				chart->faces.resize(oldFaceCount);
+				if (reproject) {
+					chart->basis = previousBasis;
+					parameterizeChart(chart);
+				}
 				return false;
 			}
+			if (reproject)
+				chart->facesAtLastReprojection = faceCount;
 		}
 		// Add face(s) to chart.
-		chart->basis = basis;
 		chart->area = computeArea(chart, face);
 		chart->boundaryLength = computeBoundaryLength(chart, face);
 		for (uint32_t i = oldFaceCount; i < faceCount; i++) {

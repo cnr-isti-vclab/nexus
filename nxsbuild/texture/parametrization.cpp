@@ -1,3 +1,7 @@
+#ifndef XA_PROFILE
+#define XA_PROFILE 0
+#endif
+
 #include "parametrization.h"
 #include "xatlas.h"
 #include "texture_cache.h"
@@ -106,6 +110,70 @@ inline double uv_triangle_area(const Vector2f& a, const Vector2f& b, const Vecto
 	const double ac_u = static_cast<double>(c.u) - static_cast<double>(a.u);
 	const double ac_v = static_cast<double>(c.v) - static_cast<double>(a.v);
 	return 0.5 * std::abs(ab_u * ac_v - ab_v * ac_u);
+}
+
+ParametrizationMetrics measure_parametrization(const xatlas::Atlas& atlas,
+		const xatlas::Mesh& atlas_mesh,
+		const NodeMesh& mesh) {
+	ParametrizationMetrics metrics;
+	metrics.chart_count = atlas.chartCount;
+	assert(atlas.atlasCount == 0 || atlas.utilization != nullptr);
+	if(atlas.atlasCount > 0) {
+		for(uint32_t i = 0; i < atlas.atlasCount; ++i)
+			metrics.texture_occupancy += atlas.utilization[i];
+		metrics.texture_occupancy /= atlas.atlasCount;
+	}
+
+	double total_geometric_area = 0.0;
+	double total_parametric_area = 0.0;
+	double weighted_stretch_squared = 0.0;
+	for(std::size_t i = 0; i < mesh.triangles.size(); ++i) {
+		const Triangle& triangle = mesh.triangles[i];
+		const xatlas::Vertex* output_vertices[3];
+		bool charted = true;
+		for(uint32_t k = 0; k < 3; ++k) {
+			const uint32_t output_index = atlas_mesh.indexArray[i * 3 + k];
+			output_vertices[k] = &atlas_mesh.vertexArray[output_index];
+			charted &= output_vertices[k]->atlasIndex >= 0;
+		}
+		if(!charted)
+			continue;
+
+		const Vector3f& p0 = mesh.positions[mesh.wedges[triangle.w[0]].p];
+		const Vector3f& p1 = mesh.positions[mesh.wedges[triangle.w[1]].p];
+		const Vector3f& p2 = mesh.positions[mesh.wedges[triangle.w[2]].p];
+		const Vector2f uv0{output_vertices[0]->uv[0], output_vertices[0]->uv[1]};
+		const Vector2f uv1{output_vertices[1]->uv[0], output_vertices[1]->uv[1]};
+		const Vector2f uv2{output_vertices[2]->uv[0], output_vertices[2]->uv[1]};
+		const double parametric_area = uv_triangle_area(uv0, uv1, uv2);
+		const double geometric_area = 0.5 * length(cross(sub(p1, p0), sub(p2, p0)));
+		if(geometric_area == 0.0)
+			continue;
+		if(parametric_area == 0.0) {
+			metrics.normalized_rms_stretch = std::numeric_limits<double>::infinity();
+			return metrics;
+		}
+
+		const float t1 = uv0.u, s1 = uv0.v;
+		const float t2 = uv1.u, s2 = uv1.v;
+		const float t3 = uv2.u, s3 = uv2.v;
+		const float inverse_area = static_cast<float>(1.0 / (2.0 * parametric_area));
+		const Vector3f ss = mul(add(add(mul(p0, t2 - t3), mul(p1, t3 - t1)), mul(p2, t1 - t2)), inverse_area);
+		const Vector3f st = mul(add(add(mul(p0, s3 - s2), mul(p1, s1 - s3)), mul(p2, s2 - s1)), inverse_area);
+		const double rms_stretch_squared = 0.5 * (dot(ss, ss) + dot(st, st));
+		weighted_stretch_squared += rms_stretch_squared * geometric_area;
+		total_geometric_area += geometric_area;
+		total_parametric_area += parametric_area;
+	}
+
+	if(total_geometric_area == 0.0 || total_parametric_area == 0.0) {
+		metrics.normalized_rms_stretch = std::numeric_limits<double>::infinity();
+		return metrics;
+	}
+	metrics.normalized_rms_stretch =
+		std::sqrt(weighted_stretch_squared / total_geometric_area) *
+		std::sqrt(total_parametric_area / total_geometric_area);
+	return metrics;
 }
 
 inline int closest_power_of_two(double value) {
@@ -591,17 +659,20 @@ void reparametrize_initial_nodes(MappedMesh& mesh,
 	MappedArray<Vector2f> temp_texcoords;
 	const std::size_t max_entries = static_cast<std::size_t>(mesh.triangles.size()) * 3;
 	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
+	std::vector<ParametrizationMetrics> node_metrics(node_count);
 
 	dp::thread_pool pool;
 	std::atomic<std::size_t> completed_nodes{0};
+	std::atomic<bool> parametrization_failed{false};
 	std::mutex progress_mutex;
 	std::size_t reported_nodes = 0;
 	const std::size_t progress_interval = std::max<std::size_t>(1, (node_count + 99) / 100);
 	for(Index node_id = 0; node_id < node_count; ++node_id) {
 		pool.enqueue_detach([&mesh, &temp_wedges, &temp_texcoords, &materials, &texture_cache,
 							 &active_slots, options, tex_res, macronodes, &completed_nodes,
-							 &progress_mutex, &reported_nodes, progress_interval,
-							 node_count](Index node_id) {
+							 &parametrization_failed,
+							 &progress_mutex, &reported_nodes, progress_interval, node_count,
+							 &node_metrics](Index node_id) {
 			const std::vector<Index> cluster_ids = node_cluster_ids(mesh, node_id, macronodes);
 			NodeMesh merged = merge_node_clusters(mesh, node_id, macronodes);
 			NodeMesh original = merged;
@@ -609,7 +680,10 @@ void reparametrize_initial_nodes(MappedMesh& mesh,
 			for(Material::TextureSlot slot: active_slots)
 				merged.tilemap.addSlot(slot);
 
-			create_parametrization(merged, options);
+			if(!create_parametrization(merged, options, &node_metrics[node_id])) {
+				parametrization_failed.store(true, std::memory_order_relaxed);
+				return;
+			}
 			rasterize_initial(texture_cache, materials, original, merged, tex_res);
 			node_error(mesh, node_id, macronodes) *=
 				std::sqrt(2.0f * static_cast<float>(merged.triangles.size()) /
@@ -640,8 +714,24 @@ void reparametrize_initial_nodes(MappedMesh& mesh,
 		}, node_id);
 	}
 	pool.wait_for_tasks();
+	if(parametrization_failed.load(std::memory_order_relaxed))
+		throw std::runtime_error("Failed to parameterize an initial hierarchy node");
 
 	finalize_reparam_buffers(mesh, temp_wedges, temp_texcoords);
+	double stretch_sum = 0.0;
+	double chart_count_sum = 0.0;
+	double occupancy_sum = 0.0;
+	for(const ParametrizationMetrics& metrics: node_metrics) {
+		stretch_sum += metrics.normalized_rms_stretch;
+		chart_count_sum += metrics.chart_count;
+		occupancy_sum += metrics.texture_occupancy;
+	}
+	const double node_count_as_double = static_cast<double>(node_count);
+	nx::log << "Average parametrization metrics for initial hierarchy level 0 ("
+			<< (macronodes ? "macronodes" : "micronodes") << ", " << node_count << " nodes):\n"
+			<< "  RMS stretch: " << stretch_sum / node_count_as_double
+			<< ", charts/node: " << chart_count_sum / node_count_as_double
+			<< ", occupancy: " << occupancy_sum / node_count_as_double * 100.0 << "%\n";
 }
 
 void reparametrize_next_nodes(MappedMesh& mesh,
@@ -649,7 +739,8 @@ void reparametrize_next_nodes(MappedMesh& mesh,
 							const std::vector<Material::TextureSlot>& active_slots,
 							const std::vector<Material>& materials,
 							bool halve_tex_res,
-							bool macronodes) {
+							bool macronodes,
+							int hierarchy_level) {
 	if(!next_mesh.has_textures || active_slots.empty())
 		return;
 
@@ -681,12 +772,14 @@ void reparametrize_next_nodes(MappedMesh& mesh,
 	const std::size_t max_entries = static_cast<std::size_t>(next_mesh.triangles.size()) * 3;
 	open_temp_reparam_buffers(max_entries, temp_wedges, temp_texcoords);
 
+	std::vector<ParametrizationMetrics> node_metrics(destination_node_count);
+	std::atomic<bool> parametrization_failed{false};
 	std::mutex write_lock;
 	dp::thread_pool pool;
 	for(Index node_id = 0; node_id < destination_node_count; ++node_id) {
 		pool.enqueue_detach([&mesh, &next_mesh, &temp_wedges, &temp_texcoords, &write_lock,
 							 &active_slots, &materials, &source_micro_to_macro, options, tex_res,
-							 macronodes](Index node_id) {
+							 macronodes, &node_metrics, &parametrization_failed](Index node_id) {
 			const std::vector<Index> cluster_ids = node_cluster_ids(next_mesh, node_id, macronodes);
 			const std::vector<std::pair<Index, Index>> source_clusters = macronodes
 				? collect_source_clusters_for_projection_macronode(
@@ -703,7 +796,10 @@ void reparametrize_next_nodes(MappedMesh& mesh,
 			for(Material::TextureSlot slot: active_slots)
 				destination.tilemap.addSlot(slot);
 
-			create_parametrization(destination, options);
+			if(!create_parametrization(destination, options, &node_metrics[node_id])) {
+				parametrization_failed.store(true, std::memory_order_relaxed);
+				return;
+			}
 			std::vector<uint8_t> raster_mask =
 				rasterize_projected(mesh, source_clusters, destination, active_slots, tex_res);
 			pushPullFillUnwrittenPixels(tex_res, tex_res, destination.tilemap.texels, raster_mask, materials);
@@ -718,17 +814,44 @@ void reparametrize_next_nodes(MappedMesh& mesh,
 		}, node_id);
 	}
 	pool.wait_for_tasks();
+	if(parametrization_failed.load(std::memory_order_relaxed))
+		throw std::runtime_error("Failed to parameterize a hierarchy node");
 
 	for(size_t i = 0; i < temp_wedges.size(); ++i) {
 		if(temp_wedges[i].t >= temp_texcoords.size())
 			throw std::runtime_error("Reparametrized wedge references an invalid texture coordinate");
 	}
 	finalize_reparam_buffers(next_mesh, temp_wedges, temp_texcoords);
+
+	double stretch_sum = 0.0;
+	double chart_count_sum = 0.0;
+	double occupancy_sum = 0.0;
+	for(const ParametrizationMetrics& metrics: node_metrics) {
+		stretch_sum += metrics.normalized_rms_stretch;
+		chart_count_sum += metrics.chart_count;
+		occupancy_sum += metrics.texture_occupancy;
+	}
+	const double node_count_as_double = static_cast<double>(destination_node_count);
+	nx::log << "Average parametrization metrics for hierarchy level " << hierarchy_level
+			<< " (" << (macronodes ? "macronodes" : "micronodes") << ", "
+			<< destination_node_count << " nodes):\n"
+			<< "  RMS stretch: " << stretch_sum / node_count_as_double
+			<< ", charts/node: " << chart_count_sum / node_count_as_double
+			<< ", occupancy: " << occupancy_sum / node_count_as_double * 100.0 << "%\n";
 }
 
 } // namespace
 
-bool create_parametrization(NodeMesh& mesh, const ParametrizationOptions& options) {
+bool create_parametrization(NodeMesh& mesh,
+							const ParametrizationOptions& options,
+							ParametrizationMetrics* metrics) {
+#if XA_PROFILE
+	static std::mutex xatlas_profile_mutex;
+	std::lock_guard<std::mutex> profile_lock(xatlas_profile_mutex);
+#endif
+	if(metrics)
+		*metrics = {};
+
 	if (mesh.positions.empty() || mesh.triangles.empty()) {
 		return false;
 	}
@@ -787,16 +910,17 @@ bool create_parametrization(NodeMesh& mesh, const ParametrizationOptions& option
 	ParameterizeCharts(atlas);
 	xatlas::PackCharts(atlas, pack_options);
 
-	if (atlas->meshCount == 0 || atlas->meshes == nullptr) {
+	if(atlas->meshCount == 0 || atlas->meshes == nullptr) {
 		xatlas::Destroy(atlas);
 		return false;
 	}
-
 	xatlas::Mesh& out_mesh = atlas->meshes[0];
-	if (out_mesh.indexCount != indices.size()) {
+	if(out_mesh.indexCount != indices.size()) {
 		xatlas::Destroy(atlas);
 		return false;
 	}
+	if(metrics)
+		*metrics = measure_parametrization(*atlas, out_mesh, mesh);
 
 	float inv_width = atlas->width > 0 ? 1.0f / static_cast<float>(atlas->width) : 1.0f;
 	float inv_height = atlas->height > 0 ? 1.0f / static_cast<float>(atlas->height) : 1.0f;
@@ -942,16 +1066,18 @@ void reparametrize_clusters(MappedMesh& mesh,
 	MappedMesh& next_mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,
-	bool halve_tex_res) {
-	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, false);
+	bool halve_tex_res,
+	int hierarchy_level) {
+	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, false, hierarchy_level);
 }
 
 void reparametrize_macronodes(MappedMesh& mesh,
 	MappedMesh& next_mesh,
 	const std::vector<Material::TextureSlot>& active_slots,
 	const std::vector<Material>& materials,
-	bool halve_tex_res) {
-	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, true);
+	bool halve_tex_res,
+	int hierarchy_level) {
+	reparametrize_next_nodes(mesh, next_mesh, active_slots, materials, halve_tex_res, true, hierarchy_level);
 }
 
 
