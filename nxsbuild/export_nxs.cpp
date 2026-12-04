@@ -4,6 +4,8 @@
 #include "../src/core/dag.h"
 #include "../src/core/log.h"
 #include <fstream>
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <map>
 #include <stdio.h>
@@ -31,6 +33,15 @@ For our stub/first version:
 */
 
 namespace nx {
+
+namespace {
+
+std::int16_t encodeNormal(float value) {
+	const float scaled = std::clamp(value, -1.0f, 1.0f) * 32767.0f;
+	return static_cast<std::int16_t>(std::lround(scaled));
+}
+
+} // namespace
 
 void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
 						   const std::string& path,
@@ -350,9 +361,9 @@ void ExportNxs::exportNode(int level,
 			n = mesh.normals[wedge.n];
 		}
 		normals[new_index] = {
-			int16_t(n.x*32767),
-			int16_t(n.y*32767),
-			int16_t(n.z*32767)
+			encodeNormal(n.x),
+			encodeNormal(n.y),
+			encodeNormal(n.z)
 		};
 		if(header.signature.vertex.hasColors() && !mesh.colors.empty()) {
 			if(wedge.p >= mesh.colors.size())
