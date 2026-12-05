@@ -1,5 +1,6 @@
 #include "export_nxs.h"
 #include "build_parameters.h"
+#include "geometry_compression.h"
 #include "mesh_hierarchy.h"
 #include "../src/core/json.hpp"
 #include "../src/core/material.h"
@@ -101,15 +102,19 @@ std::int16_t encodeNormal(float value) {
 
 Geometry buildGeometry(const MappedMesh& mesh,
 					   const std::vector<Index>& cluster_ids,
-					   const Signature& signature) {
+					   const Signature& signature,
+					   const BuildParameters& parameters) {
 	if (cluster_ids.empty())
 		throw std::runtime_error("NXS5: cannot serialize geometry without clusters");
 
 	Geometry geometry;
 	geometry.triangle_count = 0;
+	std::vector<std::uint32_t> group_ends;
+	group_ends.reserve(cluster_ids.size());
 	for (Index cluster_id : cluster_ids) {
 		const Cluster& cluster = mesh.clusters[cluster_id];
 		geometry.triangle_count += cluster.triangle_count;
+		group_ends.push_back(static_cast<std::uint32_t>(geometry.triangle_count));
 	}
 
 	std::vector<Index> source_wedges;
@@ -197,6 +202,63 @@ Geometry buildGeometry(const MappedMesh& mesh,
 	geometry.bytes.insert(geometry.bytes.end(), vertices.begin(), vertices.end());
 	for (std::uint16_t index : indices)
 		appendU16(geometry.bytes, index);
+	if (parameters.compress_geometry) {
+		std::vector<float> position_values;
+		position_values.reserve(source_wedges.size() * 3);
+		std::vector<std::int16_t> normal_values;
+		std::vector<std::uint8_t> color_values;
+		std::vector<float> texcoord_values;
+		if (signature.vertex.hasNormals())
+			normal_values.reserve(source_wedges.size() * 3);
+		if (signature.vertex.hasColors())
+			color_values.reserve(source_wedges.size() * 4);
+		if (signature.vertex.hasTextures())
+			texcoord_values.reserve(source_wedges.size() * 2);
+
+		for (Index wedge_id : source_wedges) {
+			const Wedge& wedge = mesh.wedges[wedge_id];
+			const Vector3f& position = mesh.positions[wedge.p];
+			position_values.push_back(position.x);
+			position_values.push_back(position.y);
+			position_values.push_back(position.z);
+
+			if (signature.vertex.hasNormals()) {
+				Vector3f normal{0, 0, 0};
+				if (mesh.has_normals && wedge.n != NONE && wedge.n < mesh.normals.size())
+					normal = mesh.normals[wedge.n];
+				normal_values.push_back(encodeNormal(normal.x));
+				normal_values.push_back(encodeNormal(normal.y));
+				normal_values.push_back(encodeNormal(normal.z));
+			}
+
+			if (signature.vertex.hasColors()) {
+				Rgba8 color{0, 0, 0, 0};
+				if (!mesh.colors.empty())
+					color = mesh.colors[wedge.p];
+				color_values.push_back(color.r);
+				color_values.push_back(color.g);
+				color_values.push_back(color.b);
+				color_values.push_back(color.a);
+			}
+
+			if (signature.vertex.hasTextures()) {
+				const Vector2f& texcoord = mesh.texcoords[wedge.t];
+				texcoord_values.push_back(texcoord.u);
+				texcoord_values.push_back(texcoord.v);
+			}
+		}
+
+		EncodedGeometry encoded = encodeCortoGeometry(
+			position_values.data(),
+			normal_values.empty() ? nullptr : normal_values.data(),
+			color_values.empty() ? nullptr : color_values.data(),
+			texcoord_values.empty() ? nullptr : texcoord_values.data(),
+			indices, geometry.vertex_count, geometry.triangle_count,
+            parameters, group_ends);
+		geometry.bytes = std::move(encoded.bytes);
+		geometry.vertex_count = encoded.vertex_count;
+		geometry.triangle_count = encoded.triangle_count;
+	}
 	return geometry;
 }
 
@@ -490,13 +552,15 @@ std::vector<std::uint8_t> buildMacroPayload(
 	const std::vector<Material::TextureSlot>& texture_slots,
 	const TextureEncoding* texture_encoding,
 	int texture_quality,
+	const BuildParameters& parameters,
 	Macronode& record) {
 
 	std::vector<Index> cluster_ids;
 	cluster_ids.reserve(ordered_clusters.size());
 	for (const OrderedCluster& ordered_cluster : ordered_clusters)
 		cluster_ids.push_back(ordered_cluster.cluster_id);
-	Geometry macro_geometry = buildGeometry(mesh, cluster_ids, signature);
+	Geometry macro_geometry = buildGeometry(
+		mesh, cluster_ids, signature, parameters);
 
 	std::vector<std::vector<MicroEdge>> micro_edges = buildMicroEdges(
 		mesh, ordered_clusters, ordered_micronode_ids, level,
@@ -589,6 +653,10 @@ void ExportNxs::export_nxs5(MeshHierarchy& hierarchy,
 		throw std::runtime_error("NXS5: cannot export an empty hierarchy");
 
 	const MappedMesh& base_mesh = *hierarchy.levels.front();
+	const float scene_extent = positionExtent(base_mesh.positions);
+	if(scene_extent == 0.0f) {
+		throw std::runtime_error("Model has no extension");
+	}
 	Signature signature;
 	signature.vertex.setComponent(VertexElement::COORD, Attribute(Attribute::FLOAT, 3));
 	if (!parameters.no_normals && (parameters.normals ||
@@ -792,7 +860,8 @@ void ExportNxs::export_nxs5(MeshHierarchy& hierarchy,
 	header["texture_slots"] = Json::array();
 	for (Material::TextureSlot slot : texture_slots)
 		header["texture_slots"].push_back(textureSlotName(slot));
-	header["geometry_compression"] = "none";
+	header["geometry_compression"] =
+		parameters.compress_geometry ? "corto" : "none";
 	header["materials"] = Json::array();
 	for (const Material& material : hierarchy.materials)
 		header["materials"].push_back(materialToJson(material));
@@ -836,7 +905,7 @@ void ExportNxs::export_nxs5(MeshHierarchy& hierarchy,
 				level_ordered_clusters[level][macro_index], macro_index, level,
 				level_micro_to_global, signature, texture_slots,
 				base_mesh.has_textures ? &texture_encoding : nullptr,
-				parameters.texture_quality, record);
+				parameters.texture_quality, parameters, record);
 			record.size = static_cast<std::uint32_t>(payload.size());
 			writeBytes(file, payload);
 		}

@@ -6,6 +6,7 @@
 #include <QLocale>
 
 #include "build_parameters.h"
+#include "geometry_compression.h"
 #include "../src/core/json.hpp"
 #include "../src/core/mappedmesh.h"
 #include "../src/core/material.h"
@@ -62,6 +63,7 @@ int main(int argc, char *argv[]) {
 		// Build the complete hierarchy
 		nx::log << "Building mesh hierarchy..." << std::endl;
 		hierarchy.build_hierarchy(params);
+		nx::resolvePositionStep(params, hierarchy);
 
 		nx::ExportNxs exporter;
 		if (params.nxs5) {

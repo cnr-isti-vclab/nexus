@@ -1,11 +1,13 @@
 #include "export_nxs.h"
 #include "mesh_hierarchy.h"
 #include "build_parameters.h"
+#include "geometry_compression.h"
 #include "../src/core/dag.h"
 #include "../src/core/log.h"
 #include <fstream>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <map>
 #include <stdio.h>
@@ -64,9 +66,17 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
 		signature.unsetFlag(Signature::INTERLEAVED);
 	else
 		signature.setFlag(Signature::INTERLEAVED);
+	if(parameters.compress_geometry)
+		signature.setFlag(Signature::CORTO);
+	else
+		signature.unsetFlag(Signature::CORTO);
 	signature.vertex.setComponent(VertexElement::COORD, Attribute(Attribute::FLOAT, 3));
 	signature.face.setComponent(FaceElement::INDEX, Attribute(Attribute::UNSIGNED_SHORT, 3));
 	const MappedMesh& base_mesh = *hierarchy.levels.front();
+	const float scene_extent = positionExtent(base_mesh.positions);
+	if(scene_extent == 0.0f) {
+        	throw std::runtime_error("Model has no extension");
+	}
 	if(!parameters.no_normals && (parameters.normals ||
 		(base_mesh.has_normals && !base_mesh.normals.empty())))
 		signature.vertex.setComponent(VertexElement::NORM, Attribute(Attribute::SHORT, 3));
@@ -131,10 +141,12 @@ void ExportNxs::export_nxs(MeshHierarchy& hierarchy,
 		MappedMesh &mesh = *hierarchy.levels[level];
 		if(export_macronodes) {
 			for(size_t m = 0; m < mesh.macronodes.size(); m++)
-				exportMacronode(level, static_cast<std::uint32_t>(m), mesh, out);
+				exportMacronode(level, static_cast<std::uint32_t>(m), mesh, out,
+								parameters);
 		} else {
 			for(size_t m = 0; m < mesh.micronodes.size(); m++)
-				exportMicronode(level, static_cast<std::uint32_t>(m), mesh, out);
+				exportMicronode(level, static_cast<std::uint32_t>(m), mesh, out,
+								parameters);
 		}
 	}
 
@@ -288,13 +300,15 @@ void ExportNxs::printDagHierarchy(MeshHierarchy &hierarchy) {
 
 
 
-void ExportNxs::exportMicronode(int level, std::uint32_t micronode_id, MappedMesh &mesh, FILE *out) {
+void ExportNxs::exportMicronode(int level, std::uint32_t micronode_id, MappedMesh &mesh, FILE *out,
+								const BuildParameters& parameters) {
 	const MicroNode& micronode = mesh.micronodes[micronode_id];
 	exportNode(level, micronode_id, micronode.cluster_ids, micronode.error,
-			   micronode.center, micronode.radius, mesh, out);
+			   micronode.center, micronode.radius, mesh, out, parameters);
 }
 
-void ExportNxs::exportMacronode(int level, std::uint32_t macronode_id, MappedMesh& mesh, FILE* out) {
+void ExportNxs::exportMacronode(int level, std::uint32_t macronode_id, MappedMesh& mesh, FILE* out,
+								const BuildParameters& parameters) {
 	const MacroNode& macronode = mesh.macronodes[macronode_id];
 	std::vector<std::uint32_t> cluster_ids;
 	for(std::uint32_t micronode_id: macronode.micronode_ids) {
@@ -306,7 +320,7 @@ void ExportNxs::exportMacronode(int level, std::uint32_t macronode_id, MappedMes
 	if(cluster_ids.empty())
 		throw std::runtime_error("ExportNxs: macronode contains no clusters");
 	exportNode(level, macronode_id, cluster_ids, macronode.error,
-			   macronode.center, macronode.radius, mesh, out);
+			   macronode.center, macronode.radius, mesh, out, parameters);
 }
 
 void ExportNxs::exportNode(int level,
@@ -316,7 +330,8 @@ void ExportNxs::exportNode(int level,
 						   const Vector3f& center,
 						   float radius,
 						   MappedMesh& mesh,
-						   FILE* out) {
+						   FILE* out,
+						   const BuildParameters& parameters) {
 	nx::Node node;
 	node.first_patch = patches.size();
 	Index texture_index = NONE;
@@ -401,14 +416,10 @@ void ExportNxs::exportNode(int level,
 			const size_t component_size = header.signature.vertex.attributes[component].size();
 			if(!component_size)
 				continue;
-			if(!components[component])
-				throw std::runtime_error("ExportNxs: missing planar vertex component");
 			const size_t bytes = n_wedges * component_size;
 			std::memcpy(buffer.data() + planar_offset, components[component], bytes);
 			planar_offset += bytes;
 		}
-		if(planar_offset != vertex_bytes)
-			throw std::runtime_error("ExportNxs: unsupported legacy vertex layout");
 	} else {
 		header.signature.vertex.interleave(static_cast<uint32_t>(n_wedges), components, buffer.data());
 	}
@@ -464,8 +475,37 @@ void ExportNxs::exportNode(int level,
 
 	nodes.push_back(node);
 
-	fwrite(buffer.data(), 1, geometry_size, out);
-	//TODO we might want to optimize the node by cache coherence (or compress!)
+	if(parameters.compress_geometry) {
+		std::vector<std::uint32_t> group_ends;
+		group_ends.reserve(patches.size() - node.first_patch);
+		for(std::uint32_t patch = node.first_patch; patch < patches.size(); ++patch)
+			group_ends.push_back(patches[patch].triangle_offset);
+		std::vector<std::uint16_t> indices(
+			reinterpret_cast<std::uint16_t *>(buffer.data() + vertex_bytes),
+			reinterpret_cast<std::uint16_t *>(buffer.data() + vertex_bytes) +
+				n_triangles * 3);
+		EncodedGeometry encoded = encodeCortoGeometry(
+			reinterpret_cast<const float *>(vertices.data()),
+			header.signature.vertex.hasNormals()
+				? reinterpret_cast<std::int16_t *>(normals.data()) : nullptr,
+			header.signature.vertex.hasColors()
+				? reinterpret_cast<std::uint8_t *>(colors.data()) : nullptr,
+			header.signature.vertex.hasTextures()
+				? reinterpret_cast<const float *>(texcoords.data()) : nullptr,
+			indices, static_cast<std::uint32_t>(n_wedges),
+            static_cast<std::uint32_t>(n_triangles), parameters, group_ends);
+		if(encoded.vertex_count > std::numeric_limits<std::uint16_t>::max() ||
+		   encoded.triangle_count > std::numeric_limits<std::uint16_t>::max())
+			throw std::runtime_error("Corto: compressed NXS4 node exceeds 16-bit counts");
+		node.nvert = static_cast<std::uint16_t>(encoded.vertex_count);
+		node.nface = static_cast<std::uint16_t>(encoded.triangle_count);
+		nodes.back().nvert = node.nvert;
+		nodes.back().nface = node.nface;
+		fwrite(encoded.bytes.data(), 1, encoded.bytes.size(), out);
+		alignFile();
+	} else {
+		fwrite(buffer.data(), 1, geometry_size, out);
+	}
 }
 
 

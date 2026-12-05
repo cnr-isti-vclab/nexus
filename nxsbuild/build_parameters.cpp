@@ -1,9 +1,9 @@
 #include "build_parameters.h"
-#include <QCommandLineParser>
 #include <QCommandLineOption>
 #include <QDir>
 #include <QFileInfo>
 #include <iostream>
+#include <cmath>
 
 namespace nx {
 
@@ -33,6 +33,17 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	parser.addOption({{"T", "texture-format"}, "Texture format: jpeg|webp|basis|bc7|etc2 [jpeg]", "format", "jpeg"});
 	parser.addOption({{"Q", "texture-quality"}, "Quality for lossy formats [95]", "n", "95"});
 	parser.addOption({{"P", "texture-padding"}, "Padding between charts in pixels", "n", "2"});
+
+	// Geometry compression
+	parser.addOption({"compress", "Compress geometry patches with the Corto codec"});
+	parser.addOption({"position-step", "Absolute position quantization step; mutually exclusive with --position-bits and explicit --error-factor", "f", "0"});
+	parser.addOption({"position-bits", "Set position precision from the largest scene extent; mutually exclusive with --position-step and explicit --error-factor", "n", "0"});
+	parser.addOption({"error-factor", "Position step from the global minimum node error [0.1]", "f", "0.1"});
+	parser.addOption({"normal-bits", "Quantization precision for vertex normals [10]", "n", "10"});
+	parser.addOption({"luma-bits", "Quantization precision for the red/luma color channel [6]", "n", "6"});
+	parser.addOption({"chroma-bits", "Quantization precision for the green and blue/chroma channels [6]", "n", "6"});
+	parser.addOption({"alpha-bits", "Quantization precision for the alpha color channel [5]", "n", "5"});
+	parser.addOption({"texture-step", "Texture-coordinate quantization step in pixels [0.25]", "f", "0.25"});
 
 	// Format options
 	parser.addOption({{"n", "normals"}, "Force per-vertex normals"});
@@ -123,6 +134,25 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	}
 
 	texture_quality = parser.value("texture-quality").toInt();
+	compress_geometry = parser.isSet("compress");
+	position_step = parser.value("position-step").toFloat();
+	position_bits = parser.value("position-bits").toInt();
+	error_factor = parser.value("error-factor").toFloat();
+	normal_bits = parser.value("normal-bits").toInt();
+	luma_bits = parser.value("luma-bits").toInt();
+	chroma_bits = parser.value("chroma-bits").toInt();
+	alpha_bits = parser.value("alpha-bits").toInt();
+	texture_step = parser.value("texture-step").toFloat();
+
+	const bool compression_options_set =
+        parser.isSet("position-step") || parser.isSet("position-bits") || parser.isSet("error-factor") ||
+		parser.isSet("normal-bits") || parser.isSet("luma-bits") ||
+		parser.isSet("chroma-bits") || parser.isSet("alpha-bits") ||
+		parser.isSet("texture-step");
+	if (compression_options_set && !compress_geometry) {
+		std::cerr << "Error: geometry quantization options require --compress\n";
+		return false;
+	}
 
 	normals = parser.isSet("normals");
 	no_normals = parser.isSet("no-normals");
@@ -201,17 +231,53 @@ bool BuildParameters::parse(int argc, char* argv[]) {
 	}
 
 	// Validate parameters
-	if (!validate()) {
+    if (!validate(parser)) {
 		return false;
 	}
 
 	return true;
 }
 
-bool BuildParameters::validate() const {
+bool BuildParameters::validate(QCommandLineParser &parser) const {
 	if (nxs5 && legacy) {
 		std::cerr << "Error: --nxs5 cannot be combined with --legacy\n";
 		return false;
+	}
+    if (position_step != 0.0f && position_bits != 0.0f) {
+		std::cerr << "Error: --position-step and --position-bits are mutually exclusive\n";
+		return false;
+	}
+    if (parser.isSet("error-factor") && (position_step != 0.0f || position_bits != 0.0f)) {
+		std::cerr << "Error: --error-factor cannot be combined with --position-step or --position-bits\n";
+		return false;
+	}
+	if (compress_geometry) {
+        if (position_step < 0.0f) {
+			std::cerr << "Error: --position-step must be greater than zero\n";
+			return false;
+		}
+        if (position_bits != 0.0f && (position_bits < 1 || position_bits > 21)) {
+			std::cerr << "Error: --position-bits must be between 1 and 21\n";
+			return false;
+		}
+        if (error_factor <= 0.0f) {
+			std::cerr << "Error: --error-factor must be greater than zero\n";
+			return false;
+		}
+		if (normal_bits < 2 || normal_bits > 16) {
+			std::cerr << "Error: --normal-bits must be between 2 and 16\n";
+			return false;
+		}
+		if (luma_bits < 1 || luma_bits > 8 ||
+			chroma_bits < 1 || chroma_bits > 8 ||
+			alpha_bits < 1 || alpha_bits > 8) {
+			std::cerr << "Error: color quantization values must be between 1 and 8 bits\n";
+			return false;
+		}
+		if (!std::isfinite(texture_step) || texture_step <= 0.0f) {
+			std::cerr << "Error: --texture-step must be greater than zero\n";
+			return false;
+		}
 	}
 
 	// Validate node_faces range
@@ -270,6 +336,17 @@ void BuildParameters::printUsage() {
 	std::cout << "  -T, --texture-format <format>  Texture format: jpeg|png|webp|basis|bc7|astc|etc2 [jpeg]\n";
 	std::cout << "  -Q, --texture-quality <n>      Quality for lossy formats 0-100 [95]\n\n";
 
+	std::cout << "Geometry compression (Corto; use --compress to enable):\n";
+	std::cout << "      --compress                 Compress geometry patches (NXS4 and NXS5)\n";
+	std::cout << "      --position-step <f>        Absolute position quantization step; exclusive with --position-bits/--error-factor\n";
+	std::cout << "      --position-bits <n>        Position precision from scene extent (1-21); exclusive with --position-step/--error-factor\n";
+	std::cout << "      --error-factor <f>         Position step from global minimum node error [0.1]\n";
+	std::cout << "      --normal-bits <n>          Normal precision in bits [10]\n";
+	std::cout << "      --luma-bits <n>            Red/luma color precision in bits [6]\n";
+	std::cout << "      --chroma-bits <n>          Green/blue chroma precision in bits [6]\n";
+	std::cout << "      --alpha-bits <n>           Alpha precision in bits [5]\n";
+	std::cout << "      --texture-step <f>         Texture-coordinate step in pixels [0.25]\n\n";
+
 	std::cout << "Format options:\n";
 	std::cout << "  -n, --normals             Force per-vertex normals\n";
 	std::cout << "      --no-normals          Don't store normals\n";
@@ -322,6 +399,15 @@ void BuildParameters::print() const {
 	if (use_greedy) nx::log << "  Using greedy clustering\n";
 	if (legacy) nx::log << "  Writing legacy version 2 planar vertex data\n";
 	if (nxs5) nx::log << "  Writing NXS5 macro and micro hierarchies\n";
+	if (compress_geometry) {
+		nx::log << "  Geometry compression: Corto\n";
+        if (position_step != 0.0f)
+			nx::log << "  Position step: " << position_step << "\n";
+        else if (position_bits != 0.0f)
+			nx::log << "  Position bits: " << position_bits << "\n";
+		else
+			nx::log << "  Error factor: " << error_factor << "\n";
+	}
 	nx::log << "  Threads: " << num_threads << "\n";
 	nx::log << "  Translate: (" << translate.x << ", " << translate.y << ", " << translate.z << ")\n";
 	nx::log << "  Scale: (" << scale.x << ", " << scale.y << ", " << scale.z << ")\n";
@@ -355,9 +441,10 @@ void BuildParameters::setDefaultOutput() {
 		return;
 	}
 
-	// Replace the first input file's extension with .nxs
+	// Replace the first input file's extension with the selected geometry format.
 	QFileInfo info(inputs.first());
-	output = QDir::cleanPath(info.dir().filePath(info.completeBaseName() + ".nxs"));
+	const QString extension = compress_geometry ? ".nxz" : ".nxs";
+	output = QDir::cleanPath(info.dir().filePath(info.completeBaseName() + extension));
 }
 
 } // namespace nx

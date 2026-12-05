@@ -44,8 +44,10 @@ private:
 	void computeGlobalIndexing(MeshHierarchy &hierarchy);
 	//fill children_nodes
 
-	void exportMicronode(int level, std::uint32_t micronode_id, MappedMesh &mesh, FILE *out);
-	void exportMacronode(int level, std::uint32_t macronode_id, MappedMesh &mesh, FILE *out);
+	void exportMicronode(int level, std::uint32_t micronode_id, MappedMesh &mesh, FILE *out,
+						 const BuildParameters& parameters);
+	void exportMacronode(int level, std::uint32_t macronode_id, MappedMesh &mesh, FILE *out,
+						 const BuildParameters& parameters);
 	void exportNode(int level,
 					std::uint32_t node_id,
 					const std::vector<std::uint32_t>& cluster_ids,
@@ -53,7 +55,8 @@ private:
 					const Vector3f& center,
 					float radius,
 					MappedMesh& mesh,
-					FILE* out);
+					FILE* out,
+					const BuildParameters& parameters);
 	void saturateNodes();
 	void saturateNode(uint32_t n);
 	void printDag(MeshHierarchy &hierarchy);

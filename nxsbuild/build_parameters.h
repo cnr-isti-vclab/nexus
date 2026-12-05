@@ -3,6 +3,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <QCommandLineParser>
 
 #include "../src/core/log.h"
 #include "../src/core/mesh_types.h"
@@ -27,6 +28,7 @@ enum class TextureFormat {
  * 
  * Encapsulates all command-line options and provides parsing logic
  */
+
 class BuildParameters {
 public:
 	// Input/Output
@@ -49,6 +51,17 @@ public:
 	TextureFormat texture_format = TextureFormat::JPEG; // Texture compression format
 	int texture_quality = 95;         // Quality for lossy formats [0-100]
 	int texture_padding = 2;
+
+	// Geometry compression
+	bool compress_geometry = false;  // Compress geometry patches with Corto
+	float position_step = 0.0f;      // Absolute position quantization step
+	int position_bits = 0;           // Position precision derived from scene extent
+	float error_factor = 0.1f;       // Fraction of global minimum node error
+	int normal_bits = 10;
+	int luma_bits = 6;
+	int chroma_bits = 6;
+	int alpha_bits = 5;
+	float texture_step = 0.25f;      // Texture-coordinate quantization step in pixels
 
 	// Format options
 	bool normals = false;            // Force per-vertex normals
@@ -92,7 +105,7 @@ public:
      * @brief Validate parameters
      * @return true if parameters are valid, false otherwise
 	 */
-	bool validate() const;
+    bool validate(QCommandLineParser &parser) const;
 
 	/**
      * @brief Print usage information

@@ -43,6 +43,7 @@ set(SOURCES
 
 set(HEADERS
 	build_parameters.h
+	geometry_compression.h
 	buildmaterial.h
 	merge_simplify_split.h
 	export_nxs.h

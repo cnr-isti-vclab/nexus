@@ -158,6 +158,7 @@ public:
 	std::vector<Macronode> nxs5_macronodes;
 	uint64_t nxs5_index_offset = Header::serializedSize();
 	uint16_t nxs5_minor_version = 0;
+	bool nxs5_geometry_compressed = false;
 	int nxs5_base_color_slot = -1;
 	uint32_t nxs5_texture_slot_count = 0;
 

@@ -211,6 +211,7 @@ void NexusData::flush() {
 	nxs5_macronodes.clear();
 	nxs5_index_offset = Header::serializedSize();
 	nxs5_minor_version = 0;
+	nxs5_geometry_compressed = false;
 	nxs5_base_color_slot = -1;
 	nxs5_texture_slot_count = 0;
 }
@@ -225,7 +226,7 @@ void NexusData::loadHeader() {
 		const uint16_t major = readU16(cursor);
 		const uint16_t minor = readU16(cursor);
 		const uint32_t json_size = readU32(cursor);
-		if(major != 5 || minor > 1)
+		if(major != 5 || minor > 2)
 			throw std::runtime_error("unsupported NXS5 version " + std::to_string(major) +
 								 "." + std::to_string(minor));
 		std::vector<char> buffer(12 + static_cast<size_t>(json_size));
@@ -252,6 +253,7 @@ void NexusData::loadHeader(char *buffer) {
 void NexusData::loadHeader(const char *buffer, size_t buffer_size) {
 	nxs5_macronodes.clear();
 	nxs5_minor_version = 0;
+	nxs5_geometry_compressed = false;
 	nxs5_base_color_slot = -1;
 	nxs5_texture_slot_count = 0;
 	if(buffer_size >= 4 && std::memcmp(buffer, NXS5Magic, sizeof(NXS5Magic)) == 0) {
@@ -261,7 +263,7 @@ void NexusData::loadHeader(const char *buffer, size_t buffer_size) {
 		const uint16_t major = readU16(cursor);
 		const uint16_t minor = readU16(cursor);
 		const uint32_t json_size = readU32(cursor);
-		if(major != 5 || minor > 1)
+		if(major != 5 || minor > 2)
 			throw std::runtime_error("unsupported NXS5 version " + std::to_string(major) +
 								 "." + std::to_string(minor));
 		nxs5_minor_version = minor;
@@ -280,8 +282,14 @@ void NexusData::loadHeader(const char *buffer, size_t buffer_size) {
 			header.sphere = Sphere(Vector3f{0.0f, 0.0f, 0.0f}, 0.0f);
 			parseSignature(json.at("signature"), header.signature);
 
-			if(json.value("geometry_compression", std::string("none")) != "none")
-				throw std::runtime_error("compressed NXS5 geometry is not supported");
+			const std::string geometry_compression =
+				json.value("geometry_compression", std::string("none"));
+			if(geometry_compression != "none" && geometry_compression != "corto")
+				throw std::runtime_error("unsupported NXS5 geometry compression: " +
+										 geometry_compression);
+			if(geometry_compression == "corto" && minor < 1)
+				throw std::runtime_error("Corto-compressed NXS5 geometry requires version 5.1");
+			nxs5_geometry_compressed = geometry_compression == "corto";
 			nxs5_base_color_slot = -1;
 			const auto& texture_slots = json.at("texture_slots");
 			if(!texture_slots.is_array())
@@ -515,16 +523,62 @@ uint64_t NexusData::loadNxs5Node(
 	char size_buffer[4];
 	read_at(0, size_buffer, sizeof(size_buffer));
 	const char *size_cursor = size_buffer;
-	const uint32_t geometry_size = readU32(size_cursor);
-	const uint64_t expected_geometry_size =
-		static_cast<uint64_t>(nodeVertexCount(n)) * header.signature.vertex.vertexSize() +
-		static_cast<uint64_t>(nodeFaceCount(n)) * header.signature.face.size();
-	if(geometry_size != expected_geometry_size ||
-	   geometry_size > record.size - 8)
+	const size_t geometry_size = readU32(size_cursor);
+	const size_t vertex_count = nodeVertexCount(n);
+	const size_t face_count = nodeFaceCount(n);
+	const size_t vertex_stride = header.signature.vertex.vertexSize();
+	const size_t face_stride = header.signature.face.size();
+	const size_t max_size = std::numeric_limits<size_t>::max();
+	if((vertex_stride && vertex_count > max_size / vertex_stride) ||
+	   (face_stride && face_count > (max_size - vertex_count * vertex_stride) / face_stride))
+		throw std::runtime_error("NXS5 geometry is too large to load");
+	const size_t vertex_size = vertex_count * vertex_stride;
+	const size_t face_size = face_count * face_stride;
+	const size_t expected_geometry_size = vertex_size + face_size;
+	const bool geometry_compressed = nxs5_geometry_compressed;
+	if(geometry_size > record.size - 8 ||
+	   (!geometry_compressed && geometry_size != expected_geometry_size))
 		throw std::runtime_error("invalid NXS5 geometry size");
 
 	std::vector<char> geometry(geometry_size);
 	read_at(4, geometry.data(), geometry.size());
+	if(geometry_compressed) {
+		if(geometry.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+			throw std::runtime_error("NXS5 compressed geometry is too large to decode");
+
+		crt::Decoder decoder(static_cast<int>(geometry.size()),
+			reinterpret_cast<const unsigned char *>(geometry.data()));
+		if(decoder.nvert != nodeVertexCount(n) ||
+		   decoder.nface != nodeFaceCount(n))
+			throw std::runtime_error("NXS5 compressed geometry counts do not match its index");
+
+		std::vector<char> decoded(expected_geometry_size, 0);
+		std::vector<std::uint16_t> indices(face_count * 3);
+		PlanarVertexData planar(header.signature.vertex, nodeVertexCount(n));
+		if(!decoder.setPositions(reinterpret_cast<float *>(
+				planar.component(VertexElement::COORD))))
+			throw std::runtime_error("NXS5 compressed geometry has no positions");
+		if(header.signature.vertex.hasNormals() &&
+		   !decoder.setNormals(reinterpret_cast<std::int16_t *>(
+				planar.component(VertexElement::NORM))))
+			throw std::runtime_error("NXS5 compressed geometry has no normals");
+		if(header.signature.vertex.hasColors() &&
+		   !decoder.setColors(reinterpret_cast<unsigned char *>(
+				planar.component(VertexElement::COLOR))))
+			throw std::runtime_error("NXS5 compressed geometry has no colors");
+		if(header.signature.vertex.hasTextures() &&
+		   !decoder.setUvs(reinterpret_cast<float *>(
+				planar.component(VertexElement::TEX))))
+			throw std::runtime_error("NXS5 compressed geometry has no texture coordinates");
+		if(nodeFaceCount(n))
+			decoder.setIndex(indices.data());
+		decoder.decode();
+		planar.interleave(decoded.data());
+		if(face_size)
+			std::memcpy(decoded.data() + vertex_size, indices.data(),
+						static_cast<size_t>(face_size));
+		geometry.swap(decoded);
+	}
 	read_at(4 + geometry_size, size_buffer, sizeof(size_buffer));
 	size_cursor = size_buffer;
 	const uint32_t dag_size = readU32(size_cursor);
@@ -558,8 +612,8 @@ uint64_t NexusData::loadNxs5Node(
 	NodeData& node_data = nodedata[n];
 	if(node_data.memory)
 		throw std::runtime_error("NXS5 macronode is already loaded");
-	node_data.memory = new char[geometry_size];
-	std::memcpy(node_data.memory, geometry.data(), geometry_size);
+	node_data.memory = new char[expected_geometry_size];
+	std::memcpy(node_data.memory, geometry.data(), expected_geometry_size);
 	node_data.memory_owned = true;
 
 	uint64_t memory_size = expected_geometry_size;
