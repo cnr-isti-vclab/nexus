@@ -19,7 +19,7 @@ for more details.
 #define NX_GPU_CACHE_H
 
 #include "globalgl.h"
-#include "nexus.h"
+#include "renderers/opengl/gl_nexus.h"
 #include "token.h"
 #include "gcache/cache.h"
 

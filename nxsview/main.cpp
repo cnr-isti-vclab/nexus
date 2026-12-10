@@ -70,18 +70,19 @@ int main(int argc, char *argv[]) {
 	addValue("fps", "f", "target frames per second", "0");
 	addValue("instances", "i", "number of instances", "1");
 	addValue("prefetch", "p", "amount of node prefetching in prioritizer", "100");
-	addValue("renderer", "r", "renderer backend (opengl or qrhi)", "opengl");
+	addValue("renderer", "r", "renderer backend (opengl, gl4 local files, or qrhi)", "opengl");
 	opt.addOption(QCommandLineOption({"S", "dontshare"}, "do not use another thread for textures"));
 	opt.addOption(QCommandLineOption({"a", "autopositioning"}, "distribute models in a grid"));
 	opt.process(app);
 
 	const QString rendererName = opt.value("renderer").toLower();
-	if(rendererName != "opengl" && rendererName != "qrhi") {
+	if(rendererName != "opengl" && rendererName != "gl4" && rendererName != "qrhi") {
 		std::cerr << "Unknown renderer: " << qPrintable(rendererName)
-		          << " (choose opengl or qrhi)\n";
+		          << " (choose opengl, gl4, or qrhi)\n";
 		return -1;
 	}
 	const bool useQrhi = rendererName == "qrhi";
+	const bool useGl4 = rendererName == "gl4";
 
 	const double draw = opt.value("draw").toDouble();
 	const double targetError = opt.value("error").toDouble();
@@ -119,12 +120,13 @@ int main(int argc, char *argv[]) {
 		window.reset(glWindow);
 		glView = glWindow->ui.area;
 		view = glView;
+		glView->setUseGl4Renderer(useGl4);
 		if(opt.isSet("dontshare"))
 			glView->share = false;
 	}
 
 	view->scene.autopositioning = opt.isSet("autopositioning");
-	view->scene.load(inputs, instances);
+	view->scene.load(inputs, instances, useGl4);
 	window->setGeometry(100, 100, width, height);
 
 	if(targetError < 0) {
@@ -150,12 +152,13 @@ int main(int argc, char *argv[]) {
 
 	nx::Controller &controller = view->scene.controller;
 	controller.setOpenGLBackend(!useQrhi);
-	controller.setRam(static_cast<quint64>(ramCapacity * (1 << 20)));
-	controller.setGpu(static_cast<quint64>(gpuCapacity * (1 << 20)));
-	controller.start();
+	if(!useGl4)
+		controller.start();
 
 	view->setPrimitives(draw);
 	view->setError(targetError);
+	view->setRam(ramCapacity);
+	view->setGpu(gpuCapacity);
 	view->setFov(fov);
 	view->setFps(static_cast<float>(fps));
 

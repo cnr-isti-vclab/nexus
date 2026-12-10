@@ -22,7 +22,7 @@ for more details.
 
 namespace nx {
 
-class Nexus;
+class GLNexus;
 
 class Priority {
 public:
@@ -45,11 +45,11 @@ public:
 
 class Token: public vcg::Token<Priority> {
 public:
-	Nexus *nexus;
+	GLNexus *nexus;
 	uint32_t node;
 
 	Token() {}
-	Token(Nexus *nx, uint32_t n):  nexus(nx), node(n) {}
+	Token(GLNexus *nx, uint32_t n):  nexus(nx), node(n) {}
 };
 
 } //namespace

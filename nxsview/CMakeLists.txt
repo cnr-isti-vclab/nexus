@@ -20,7 +20,6 @@ set(VIEW_HEADERS
 	globalgl.h
 	gpu_cache.h
 	metric.h
-	nexus.h
 	nxsview.h
 	prioritizer.h
 	ram_cache.h
@@ -30,7 +29,9 @@ set(VIEW_HEADERS
 	trackball.h
 	../src/core/traversal.h
 	renderers/opengl/gl_nxsview.h
+	renderers/opengl/gl_nexus.h
 	renderers/opengl/gl_renderer.h
+	renderers/opengl/gl4_renderer.h
 	renderers/qrhi/rhi_nxsview.h
 	renderers/qrhi/rhi_renderer.h
 	renderers/qrhi/gpu_cache_allocator.h
@@ -45,13 +46,14 @@ set(VIEW_SOURCES
 	controller.cpp
 	frustum.cpp
 	main.cpp
-	nexus.cpp
 	nxsview.cpp
 	ram_cache.cpp
 	renderer.cpp
 	scene.cpp
 	renderers/opengl/gl_nxsview.cpp
+	renderers/opengl/gl_nexus.cpp
 	renderers/opengl/gl_renderer.cpp
+	renderers/opengl/gl4_renderer.cpp
 	renderers/qrhi/rhi_nxsview.cpp
 	renderers/qrhi/rhi_renderer.cpp
 	renderers/qrhi/qrhi_window.cpp

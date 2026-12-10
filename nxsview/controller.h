@@ -29,12 +29,12 @@ class QOpenGLWidget;
 
 namespace nx {
 
-class Nexus;
+class GLNexus;
 
 class TokenRemover {
 public:
-	Nexus *nexus;
-	TokenRemover(Nexus *n): nexus(n) {}
+	GLNexus *nexus;
+	TokenRemover(GLNexus *n): nexus(n) {}
 	bool operator()(vcg::Token<Priority> *t) {
 		nx::Token *n = (nx::Token *)t;
 		return n->nexus == nexus;
@@ -60,8 +60,8 @@ public:
 	uint64_t maxRam() const { return max_ram; }
 	void setRamThreads(unsigned int count) { ram_cache.setTransferThreads(count); }
 
-	void load(Nexus *nexus);
-	void flush(Nexus *nexus);
+	void load(GLNexus *nexus);
+	void flush(GLNexus *nexus);
 	bool addToken(Token *token);
 	bool hasCacheChanged();
 	void endFrame();

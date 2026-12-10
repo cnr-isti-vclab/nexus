@@ -10,7 +10,7 @@
 #include <QVector4D>
 
 #include "../../globalgl.h"
-#include "../../nexus.h"
+#include "gl_nexus.h"
 
 using namespace nx;
 
@@ -166,7 +166,7 @@ void GLRenderer::beginRender(const RenderOptions &) {
 	program.setUniformValue("meshTexture", 0);
 }
 
-void GLRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
+void GLRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 	auto *gl = currentGLFunctions();
 	const Signature &signature = nexus->header.signature;
 	const VertexElement &vertexFormat = signature.vertex;

@@ -58,7 +58,12 @@ void Nxsview::setGpu(double value) {
     getRenderer().setGpuCapacity(capacity);
     requestUpdate();
 }
-void Nxsview::setRam(double value) { scene.controller.setRam(value * (1 << 20)); requestUpdate(); }
+void Nxsview::setRam(double value) {
+    const uint64_t capacity = static_cast<uint64_t>(value * (1 << 20));
+    scene.controller.setRam(capacity);
+    getRenderer().setRamCapacity(capacity);
+    requestUpdate();
+}
 
 void Nxsview::setColor(QWidget *parent) {
     QColor selected = QColorDialog::getColor(QColor(color.r, color.g, color.b), parent);

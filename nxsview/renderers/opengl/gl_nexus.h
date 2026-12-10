@@ -15,10 +15,10 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License (http://www.gnu.org/licenses/gpl.txt)
 for more details.
 */
-#ifndef NX_NEXUS_H
-#define NX_NEXUS_H
+#ifndef NX_GL_NEXUS_H
+#define NX_GL_NEXUS_H
 
-#include "../src/core/nexusdata.h"
+#include "../../../src/core/nexusdata.h"
 
 #include <QString>
 
@@ -29,14 +29,14 @@ namespace nx {
 class Controller;
 class Token;
 
-class Nexus: public NexusData {
+class GLNexus: public NexusData {
 public:
 	Token *tokens;
 
 	Controller *controller;
 
-	Nexus(Controller *controller = NULL);
-	~Nexus();
+	GLNexus(Controller *controller = NULL);
+	~GLNexus();
 	bool open(const char *uri);
 	void flush();
 	bool isReady();
@@ -49,8 +49,6 @@ public:
 	void loadIndex();
 	void loadIndex(char *buffer);
 
-	void loadImageFromData(nx::TextureData& data, int textureIndex) override;
-
 	bool loaded;
 	bool http_stream;
 
@@ -59,4 +57,4 @@ public:
 };
 
 } //namespace
-#endif // NX_NEXUS_H
+#endif // NX_GL_NEXUS_H

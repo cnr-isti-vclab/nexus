@@ -6,7 +6,6 @@
 
 #include "../src/core/traversal.h"
 #include "metric.h"
-#include "nexus.h"
 
 
 
@@ -22,8 +21,9 @@ enum {
 	NUM_ATTRIBUTES = 4
 };
 
-class Nexus;
+class GLNexus;
 class Controller;
+class Token;
 
 class Stats {
 public:
@@ -72,8 +72,8 @@ public:
 	void startFrame();
 	virtual void getView() = 0;
 	void getView(const float *proj, const float *modelview, const int *viewport);
-	void nearFar(Nexus *instance, float &near_distance, float &far_distance);
-	void render(Nexus *instance, bool getview = true, int wait = 0);
+	void nearFar(GLNexus *instance, float &near_distance, float &far_distance);
+	void render(GLNexus *instance, bool getview = true, int wait = 0);
 	void endFrame();
 
 	void setMode(Mode mode, bool on);
@@ -84,6 +84,7 @@ public:
 	void setFps(float fps) { target_fps = fps; }
 	void setError(float error) { target_error = error; }
 	void setMaxPrimitives(uint32_t t) { max_rendered = t; }
+	virtual void setRamCapacity(uint64_t) {}
 	virtual void setGpuCapacity(uint64_t) {}
 	void resetStats() { stats.resetAll(); }
 
@@ -98,7 +99,7 @@ protected:
 
 	Action expand(HeapNode h);
 	float nodeError(uint32_t n, bool &visible);
-	void verifyErrorSaturation(Nexus *instance);
+	void verifyErrorSaturation(GLNexus *instance);
 
 	struct RenderOptions {
 		bool draw_normals;
@@ -109,7 +110,7 @@ protected:
 	};
 
 	virtual void beginRender(const RenderOptions &options) = 0;
-	virtual void renderSelected(Nexus *nexus, const RenderOptions &options) = 0;
+	virtual void renderSelected(GLNexus *nexus, const RenderOptions &options) = 0;
 	virtual void endRender(const RenderOptions &options) = 0;
 
 	std::vector<nx::Token *> locked; //to unlock at the end of the function

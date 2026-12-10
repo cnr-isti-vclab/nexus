@@ -5,7 +5,7 @@
 #include <iostream>
 #include <mutex>
 
-#include "nexus.h"
+#include "renderers/opengl/gl_nexus.h"
 #include "token.h"
 #include "gcache/cache.h"
 #ifdef USE_CURL
@@ -32,7 +32,7 @@ public:
 	void *curl;
 #endif
 
-	std::list<Nexus *> loading;
+	std::list<GLNexus *> loading;
 	std::mutex loading_mutex;
 	std::mutex curl_mutex;
 
@@ -50,7 +50,7 @@ protected:
 	void middle() {
 		std::lock_guard<std::mutex> locker(loading_mutex);
 		if(loading.size()) {
-			Nexus *nexus = loading.front();
+			GLNexus *nexus = loading.front();
 			loading.pop_front();
 			try {
 				loadNexus(nexus);
@@ -62,13 +62,13 @@ protected:
 
 public:
 
-	void add(Nexus *nexus) {
+	void add(GLNexus *nexus) {
 		std::lock_guard<std::mutex> locker(loading_mutex);
 		loading.push_back(nexus);
 	}
 
 	void abort() { } //this will be called in another thread!
-	void loadNexus(Nexus *nexus);
+	void loadNexus(GLNexus *nexus);
 	int get(nx::Token *in);
 	int drop(nx::Token *in) { return in->nexus->dropRam(in->node); }
 	int size(nx::Token *in);

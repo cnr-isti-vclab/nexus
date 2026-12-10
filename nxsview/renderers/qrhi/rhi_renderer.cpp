@@ -34,7 +34,7 @@ for more details.
 #include <QResource>
 #include <rhi/qshader.h>
 
-#include "../../nexus.h"
+#include "../opengl/gl_nexus.h"
 
 static void initializeRhiShaderResources() {
 #ifdef NXSVIEW_QRHI_RESOURCES
@@ -152,13 +152,13 @@ RhiRenderer::~RhiRenderer() {
 }
 
 std::size_t RhiRenderer::GeometryKeyHash::operator()(const GeometryKey &key) const noexcept {
-	const std::size_t pointer = std::hash<Nexus *>{}(key.nexus);
+	const std::size_t pointer = std::hash<GLNexus *>{}(key.nexus);
 	const std::size_t node = std::hash<uint32_t>{}(key.node);
 	return pointer ^ (node + 0x9e3779b9 + (pointer << 6) + (pointer >> 2));
 }
 
 std::size_t RhiRenderer::TextureKeyHash::operator()(const TextureKey &key) const noexcept {
-	const std::size_t pointer = std::hash<Nexus *>{}(key.nexus);
+	const std::size_t pointer = std::hash<GLNexus *>{}(key.nexus);
 	const std::size_t texture = std::hash<uint32_t>{}(key.texture);
 	return pointer ^ (texture + 0x9e3779b9 + (pointer << 6) + (pointer >> 2));
 }
@@ -452,7 +452,7 @@ bool RhiRenderer::evictGeometry() {
 	return true;
 }
 
-bool RhiRenderer::ensureGeometry(Nexus *nexus, uint32_t nodeIndex, GeometryEntry *&entry) {
+bool RhiRenderer::ensureGeometry(GLNexus *nexus, uint32_t nodeIndex, GeometryEntry *&entry) {
 	const GeometryKey key{nexus, nodeIndex};
 	auto found = geometry.find(key);
 	if(found != geometry.end()) {
@@ -617,7 +617,7 @@ bool RhiRenderer::evictTexture() {
 	return true;
 }
 
-QRhiTexture *RhiRenderer::textureFor(Nexus *nexus, uint32_t textureIndex) {
+QRhiTexture *RhiRenderer::textureFor(GLNexus *nexus, uint32_t textureIndex) {
 	const TextureKey key{nexus, textureIndex};
 	auto found = textures.find(key);
 	if(found != textures.end()) {
@@ -665,7 +665,7 @@ QRhiTexture *RhiRenderer::textureFor(Nexus *nexus, uint32_t textureIndex) {
 	return result;
 }
 
-void RhiRenderer::appendDraw(Nexus *nexus, uint32_t nodeIndex, const GeometryEntry &entry,
+void RhiRenderer::appendDraw(GLNexus *nexus, uint32_t nodeIndex, const GeometryEntry &entry,
                              uint32_t firstIndex, uint32_t indexCount, bool points,
                              const RenderOptions &options, uint32_t textureIndex,
                              const QColor &materialColor) {
@@ -698,7 +698,7 @@ void RhiRenderer::appendDraw(Nexus *nexus, uint32_t nodeIndex, const GeometryEnt
 	});
 }
 
-void RhiRenderer::renderSelected(Nexus *nexus, const RenderOptions &options) {
+void RhiRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 	for(uint32_t i = 0; i <= last_node; ++i) {
 		if(!selected[i])
 			continue;

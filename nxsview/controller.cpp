@@ -41,7 +41,7 @@ void Controller::setWidget(QOpenGLWidget *widget) {
 #endif
 }
 
-void Controller::load(Nexus *nexus) {
+void Controller::load(GLNexus *nexus) {
 	ram_cache.add(nexus);
 	ram_cache.input->check_queue.open();
 }
@@ -57,7 +57,7 @@ bool Controller::addToken(Token *token) {
 	return true;
 }
 
-void Controller::flush(Nexus *nexus) {
+void Controller::flush(GLNexus *nexus) {
 	{
 		std::lock_guard<std::mutex> locker(ram_cache.loading_mutex);
 		ram_cache.loading.remove(nexus);

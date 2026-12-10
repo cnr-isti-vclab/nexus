@@ -26,7 +26,7 @@ public:
 
 protected:
 	void beginRender(const RenderOptions &options) override;
-	void renderSelected(Nexus *nexus, const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
 	void endRender(const RenderOptions &options) override;
 
 private:

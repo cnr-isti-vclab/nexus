@@ -40,7 +40,7 @@ size_t nx_curl_write_callback( char *ptr, size_t size, size_t nmemb, void *userd
 }
 
 
-void RamCache::loadNexus(Nexus *nexus) {
+void RamCache::loadNexus(GLNexus *nexus) {
 #ifdef NXSVIEW_DEBUG_NODE_LOADING
 	qInfo() << "Loading Nexus index from" << QString::fromStdString(nexus->url);
 #endif

@@ -17,11 +17,10 @@ for more details.
 */
 #define _FILE_OFFSET_BITS 64
 
-#include "nexus.h"
-#include "controller.h"
-#include "globalgl.h"
-#include "../src/core/qtnexusfile.h"
-#include <QImage>
+#include "gl_nexus.h"
+#include "../../controller.h"
+#include "../../globalgl.h"
+#include "../../../src/core/qtnexusfile.h"
 #include <limits>
 #include <stdexcept>
 
@@ -51,14 +50,14 @@ void _glCheckError(const char *file, int line) {
 }
 
 
-Nexus::Nexus(Controller *control): controller(control), loaded(false), http_stream(false) {
+GLNexus::GLNexus(Controller *control): controller(control), loaded(false), http_stream(false) {
 }
 
-Nexus::~Nexus() {
+GLNexus::~GLNexus() {
 	close();
 }
 
-bool Nexus::open(const char *_uri) {
+bool GLNexus::open(const char *_uri) {
 	filename = _uri;
 
 	url = std::string(_uri);
@@ -96,7 +95,7 @@ bool Nexus::open(const char *_uri) {
 	return true;
 }
 
-void Nexus::flush() {
+void GLNexus::flush() {
 	if(controller) {
 		controller->flush(this);
 		return;
@@ -105,7 +104,7 @@ void Nexus::flush() {
 	delete []tokens;
 }
 
-void Nexus::initIndex() {
+void GLNexus::initIndex() {
 	NexusData::initIndex();
 	tokens = new Token[header.n_nodes];
 	for(uint i = 0; i < header.n_nodes; i++)
@@ -115,100 +114,18 @@ void Nexus::initIndex() {
 	}
 }
 
-void Nexus::loadIndex(char *buffer) {
+void GLNexus::loadIndex(char *buffer) {
 	NexusData::loadIndex(buffer);
 
 	loaded = true;
 }
-void nx::Nexus::loadImageFromData(nx::TextureData& data, int t)
-{
-	if(header.version == 5) {
-		if(!data.memory || !data.encoded_size ||
-		   data.encoded_size > static_cast<uint32_t>(std::numeric_limits<int>::max()))
-			throw std::runtime_error("invalid NXS5 encoded texture data");
-		QImage img;
-		if(!img.loadFromData(reinterpret_cast<const uchar *>(data.memory),
-							 static_cast<int>(data.encoded_size)))
-			throw std::runtime_error("failed loading NXS5 texture");
-		if(img.width() != static_cast<int>(data.width) ||
-		   img.height() != static_cast<int>(data.height))
-			throw std::runtime_error("NXS5 texture dimensions do not match the macronode record");
-		img = img.convertToFormat(QImage::Format_RGBA8888);
-		if(img.isNull())
-			throw std::runtime_error("could not convert NXS5 texture to RGBA");
-		const int width = img.width();
-		const int height = img.height();
-		const size_t line_size = static_cast<size_t>(width) * 4;
-		if(height && line_size > std::numeric_limits<size_t>::max() /
-			static_cast<size_t>(height))
-			throw std::runtime_error("NXS5 texture dimensions overflow memory size");
-		const size_t image_size = line_size * static_cast<size_t>(height);
-		char *rgba_data = new char[image_size];
-		if(data.memory_owned)
-			delete []data.memory;
-		data.memory = rgba_data;
-		data.memory_owned = true;
-		data.encoded_size = 0;
-		data.width = static_cast<uint32_t>(width);
-		data.height = static_cast<uint32_t>(height);
-		for(int y = 0; y < height; ++y) {
-			char *destination = data.memory + line_size * (height - y - 1);
-			memcpy(destination, img.scanLine(y), line_size);
-		}
-		return;
-	}
-
-	Texture& texture = textures[t];
-	if(header.signature.isDeepzoom()) {
-		std::lock_guard<std::mutex> file_locker(file_mutex);
-		data.memory = file->loadDZTex(t);
-	} else {
-		std::lock_guard<std::mutex> file_locker(file_mutex);
-		data.memory = (char*)file->map(texture.getBeginOffset(), texture.getSize());
-	}
-	if (!data.memory) {
-		std::cerr << "Failed mapping texture data" << std::endl;
-		exit(0);
-	}
-	data.memory_owned = false;
-	QImage img;
-	bool success = img.loadFromData((uchar*)data.memory, texture.getSize());
-	if(header.signature.isDeepzoom()) {
-		std::lock_guard<std::mutex> file_locker(file_mutex);
-		file->dropDZTex(data.memory);
-	} else {
-		std::lock_guard<std::mutex> file_locker(file_mutex);
-		file->unmap((uchar*)data.memory);
-	}
-
-	if (!success) {
-		std::cerr << "Failed loading texture" << std::endl;
-		exit(0);
-	}
-
-	img = img.convertToFormat(QImage::Format_RGBA8888);
-	data.width = img.width();
-	data.height = img.height();
-
-	int imgsize = data.width * data.height * 4;
-	data.memory = new char[imgsize];
-	data.memory_owned = true;
-
-	//flip memory for texture
-	int linesize = img.width() * 4;
-	char* mem = data.memory + linesize * (img.height() - 1);
-	for (int i = 0; i < img.height(); i++) {
-		memcpy(mem, img.scanLine(i), linesize);
-		mem -= linesize;
-	}
-}
-void Nexus::loadIndex() {
+void GLNexus::loadIndex() {
 	NexusData::loadIndex();
 	loaded = true;
 }
 
 
-bool Nexus::isReady() {
+bool GLNexus::isReady() {
 	return loaded;
 }
 
@@ -229,7 +146,7 @@ bool isPowerOfTwo(unsigned int x) {
 	return (x & (x - 1)) == 0;
 }
 
-uint64_t Nexus::loadGpu(uint32_t n) {
+uint64_t GLNexus::loadGpu(uint32_t n) {
 	NodeData &data = nodedata[n];
 	assert(data.memory);
 	assert(data.vbo == 0);
@@ -316,7 +233,7 @@ uint64_t Nexus::loadGpu(uint32_t n) {
 	return size;
 }
 
-uint64_t Nexus::dropGpu(uint32_t n) {
+uint64_t GLNexus::dropGpu(uint32_t n) {
 	NodeData &data = nodedata[n];
 	Node &node = nodes[n];
 

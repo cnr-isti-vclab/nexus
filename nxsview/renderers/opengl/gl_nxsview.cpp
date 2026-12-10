@@ -109,7 +109,8 @@ GLNxsview::GLNxsview(QWidget *parent, bool _share):
 }
 
 void GLNxsview::checkForUpdate() {
-	Nxsview::checkForUpdate();
+	if(!useGl4Renderer)
+		Nxsview::checkForUpdate();
 }
 
 void GLNxsview::getSnapshot() {
@@ -136,7 +137,7 @@ void GLNxsview::initializeGL() {
 	auto *gl = currentGLFunctions();
 	while(gl->glGetError() != GL_NO_ERROR) {}
 
-	if(!renderer.initialize() ||
+	if(!(useGl4Renderer ? gl4Renderer.initialize() : renderer.initialize()) ||
 	   !initializeProgram(backgroundProgram, backgroundVertexShader,
 	                      backgroundFragmentShader) ||
 	   !initializeProgram(lineProgram, lineVertexShader, lineFragmentShader))
@@ -184,7 +185,10 @@ void GLNxsview::cleanupGL() {
 	                    this, &GLNxsview::cleanupGL);
 	makeCurrent();
 	auto *gl = currentGLFunctions();
-	renderer.releaseResources();
+	if(useGl4Renderer)
+		gl4Renderer.releaseResources();
+	else
+		renderer.releaseResources();
 	backgroundProgram.removeAllShaders();
 	lineProgram.removeAllShaders();
 	if(lineBuffer)
@@ -257,17 +261,18 @@ void GLNxsview::paintGL() {
 	QMatrix4x4 projection;
 	projection.perspective(fov, aspect, 0.1f, 1000.0f);
 
-	renderer.setMeshColor(color);
-	renderer.startFrame();
+	nx::GLRenderer &active = activeRenderer();
+	active.setMeshColor(color);
+	active.startFrame();
 	float znear = 1e20f;
 	float zfar = 0;
 	for(const Scene::Node &node : scene.nodes) {
 		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
 		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		renderer.setViewMatrices(projection, modelView, lightDirection, viewport);
+		active.setViewMatrices(projection, modelView, lightDirection, viewport);
 		if(extracting)
-			renderer.getView();
-		renderer.nearFar(node.nexus, znear, zfar);
+			active.getView();
+		active.nearFar(node.nexus, znear, zfar);
 	}
 	if(zfar == 0)
 		zfar = 10.0f;
@@ -291,11 +296,15 @@ void GLNxsview::paintGL() {
 	for(const Scene::Node &node : scene.nodes) {
 		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
 		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		renderer.setViewMatrices(projection, modelView, lightDirection, viewport);
-		renderer.render(node.nexus, extracting);
+		active.setViewMatrices(projection, modelView, lightDirection, viewport);
+		active.render(node.nexus, extracting);
 	}
-	if(extracting)
-		renderer.endFrame();
+	if(extracting) {
+		if(useGl4Renderer)
+			gl4Renderer.endFrame();
+		else
+			renderer.endFrame();
+	}
 
 	if(hasToPick) {
 		hasToPick = false;
@@ -325,17 +334,26 @@ void GLNxsview::paintGL() {
 	gl->glBindVertexArray(0);
 	if(info) {
 		QPainter painter(this);
-		const nx::Stats &stats = renderer.stats;
+		const nx::Stats &stats = active.stats;
 		QStringList text;
 		text << QString("Fps: %1").arg(stats.fps, 0, 'f', 2);
 		text << QString("Err: %1").arg(stats.instance_error, 0, 'f', 2);
 		text << QString("Drawing: %1 M tri").arg(stats.rendered / static_cast<float>(1 << 20), 0, 'f', 2);
-		text << QString("Gpu cache: %1 / %2 Mb")
-		            .arg(scene.controller.caches[1]->size() / (1 << 20))
-		            .arg(scene.controller.caches[1]->capacity() / (1 << 20));
-		text << QString("Ram cache: %1 / %2 Mb")
-		            .arg(scene.controller.caches[0]->size() / (1 << 20))
-		            .arg(scene.controller.caches[0]->capacity() / (1 << 20));
+		if(useGl4Renderer) {
+			text << QString("GPU resident: %1 / %2 Mb")
+			            .arg(gl4Renderer.gpuUsage() / (1 << 20))
+			            .arg(gl4Renderer.getGpuCapacity() / (1 << 20));
+			text << QString("RAM resident: %1 / %2 Mb")
+			            .arg(gl4Renderer.ramUsage() / (1 << 20))
+			            .arg(gl4Renderer.getRamCapacity() / (1 << 20));
+		} else {
+			text << QString("Gpu cache: %1 / %2 Mb")
+			            .arg(scene.controller.caches[1]->size() / (1 << 20))
+			            .arg(scene.controller.caches[1]->capacity() / (1 << 20));
+			text << QString("Ram cache: %1 / %2 Mb")
+			            .arg(scene.controller.caches[0]->size() / (1 << 20))
+			            .arg(scene.controller.caches[0]->capacity() / (1 << 20));
+		}
 		text << QString("Patch rendered: %1").arg(stats.patch_rendered);
 		text << QString("Node rendered: %1").arg(stats.node_rendered);
 		text << QString("Frustum culled: %1").arg(stats.frustum_culled);

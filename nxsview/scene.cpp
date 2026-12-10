@@ -16,16 +16,17 @@ GNU General Public License (http://www.gnu.org/licenses/gpl.txt)
 for more details.
 */
 #include "scene.h"
+#include "renderers/opengl/gl_nexus.h"
 
 Scene::~Scene() {
-	for(nx::Nexus *model : models)
+	for(nx::GLNexus *model : models)
 		delete model;
 }
 
-bool Scene::load(QStringList inputs, int instances) {
+bool Scene::load(QStringList inputs, int instances, bool loadWithoutController) {
 	for(int i = 0; i < inputs.size(); i++) {
 
-		nx::Nexus *nexus = new nx::Nexus(&controller);
+		nx::GLNexus *nexus = new nx::GLNexus(loadWithoutController ? nullptr : &controller);
 
 		try {
 			if(!nexus->open(inputs[i].toLatin1())) {
@@ -50,7 +51,7 @@ bool Scene::load(QStringList inputs, int instances) {
 
 
 	for(int i = 0; i < n_nodes; i++) {
-		nx::Nexus *nexus = models[i%n_nexus];
+		nx::GLNexus *nexus = models[i%n_nexus];
 		Scene::Node node(nexus);
 		nodes.push_back(node);
 	}
@@ -66,7 +67,7 @@ void Scene::update() {
 			Scene::Node &node = nodes[i];
 			if(node.inited) continue;
 
-			nx::Nexus *nexus = node.nexus;
+			nx::GLNexus *nexus = node.nexus;
 			if(nexus->isReady()) {
 				const int y  = i/side;
 				const int x  = i - (y*side);
@@ -85,7 +86,7 @@ void Scene::update() {
 	} else {
 		nx::Sphere sphere;
 		for(unsigned int i = 0; i < nodes.size(); i++) {
-			nx::Nexus *nexus = nodes[i].nexus;
+			nx::GLNexus *nexus = nodes[i].nexus;
 			if(nexus->isReady()) {
 				const auto &bs = nexus->boundingSphere();
 				sphere.add({{bs.Center()[0], bs.Center()[1], bs.Center()[2]}, bs.Radius()});

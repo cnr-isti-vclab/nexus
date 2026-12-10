@@ -13,7 +13,7 @@
 //#include "../golomb.h"
 #include "watch.h"
 //#include "mesh.h"
-#include "../../nxsview/nexus.h"
+#include "../core/nexusdata.h"
 
 
 using namespace std;

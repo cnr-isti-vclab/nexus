@@ -26,6 +26,7 @@ for more details.
 #include <QOpenGLWidget>
 #include <QDebug>
 
+#include "gl4_renderer.h"
 #include "gl_renderer.h"
 #include "../../nxsview.h"
 
@@ -35,6 +36,10 @@ class GLNxsview : public QOpenGLWidget, public Nxsview {
 public:
 	bool share; //if true shares context with nexus at initialization
 	nx::GLRenderer renderer;
+	nx::GL4Renderer gl4Renderer;
+
+	void setUseGl4Renderer(bool use) { useGl4Renderer = use; }
+	bool usesGl4Renderer() const { return useGl4Renderer; }
 
 	GLNxsview(QWidget *parent = 0, bool share = true);
 	~GLNxsview();
@@ -66,7 +71,7 @@ public slots:
 
 protected:
 	void requestUpdate() override { update(); }
-	nx::Renderer &getRenderer() override { return renderer; }
+	nx::Renderer &getRenderer() override { return activeRenderer(); }
 	void initializeGL() override;
 	void resizeGL(int w, int h) override;
 	void paintGL() override;
@@ -80,6 +85,9 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent* e);
 	void keyReleaseEvent(QKeyEvent* e);
 	void keyPressEvent(QKeyEvent* e);
+	nx::GLRenderer &activeRenderer() {
+		return useGl4Renderer ? static_cast<nx::GLRenderer &>(gl4Renderer) : renderer;
+	}
 
 private:
 	QOpenGLShaderProgram backgroundProgram;
@@ -89,6 +97,7 @@ private:
 	unsigned int lineBuffer = 0;
 	bool glReady = false;
 	bool glCleaned = false;
+	bool useGl4Renderer = false;
 };
 
 

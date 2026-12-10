@@ -23,7 +23,7 @@ for more details.
 #include "../src/core/mesh_types.h"
 
 namespace nx {
-class Nexus;
+class GLNexus;
 class Controller;
 }
 
@@ -31,20 +31,20 @@ class Scene {
 public:
 	class Node {
 	public:
-		nx::Nexus *nexus;
+		nx::GLNexus *nexus;
 		nx::Matrix4f transform;
 		bool inited;
 
-		Node(nx::Nexus *in): nexus(in), transform(nx::Matrix4f::identity()), inited(false) {}
+		Node(nx::GLNexus *in): nexus(in), transform(nx::Matrix4f::identity()), inited(false) {}
 	};
-	std::vector<nx::Nexus *> models;
+	std::vector<nx::GLNexus *> models;
 	std::vector<Node> nodes;
 	nx::Controller controller;
 	bool autopositioning;
 
 	Scene(): autopositioning(false) {}
 	~Scene();
-	bool load(QStringList input, int instances);
+	bool load(QStringList input, int instances, bool loadWithoutController = false);
 	void update();
 };
 

@@ -17,9 +17,9 @@ for more details.
 */
 //#include <vcg/space/color4.h>
 #include "renderer.h"
-#include "nexus.h"
 #include "token.h"
 #include "controller.h"
+#include "renderers/opengl/gl_nexus.h"
 
 #include <QDebug>
 #include <chrono>
@@ -60,7 +60,7 @@ void Renderer::getView(const float *proj, const float *modelview, const int *vie
 	metric.getView(proj, modelview, viewport);
 }
 
-void Renderer::verifyErrorSaturation(Nexus *instance) {
+void Renderer::verifyErrorSaturation(GLNexus *instance) {
 	const uint32_t n_nodes = instance->header.n_nodes;
 	const uint32_t sink = n_nodes - 1;
 	std::vector<float> screen_errors(n_nodes, 0.0f);
@@ -87,7 +87,7 @@ void Renderer::verifyErrorSaturation(Nexus *instance) {
 	}
 }
 
-void Renderer::nearFar(Nexus *nexus, float &neard, float &fard) {
+void Renderer::nearFar(GLNexus *nexus, float &neard, float &fard) {
 	
 	if(!nexus->isReady()) return;
 	
@@ -130,7 +130,7 @@ void Renderer::nearFar(Nexus *nexus, float &neard, float &fard) {
 	if(fd > fard) fard = fd;
 }
 
-void Renderer::render(Nexus *nexus, bool get_view, int wait ) {
+void Renderer::render(GLNexus *nexus, bool get_view, int wait ) {
 	controller = nexus->controller;
 	if(!nexus->isReady()) return;
 	
@@ -216,7 +216,7 @@ void Renderer::setMode(Renderer::Mode m, bool on) {
 Traversal::Action Renderer::expand(HeapNode h) {
 	if(h.node > last_node) last_node = h.node;
 	
-	Nexus *nx = (Nexus *)nexus;
+	GLNexus *nx = static_cast<GLNexus *>(nexus);
 	nx::Token &token = nx->tokens[h.node];
 	
 	Priority newprio = Priority(h.error, frame);
@@ -252,7 +252,7 @@ Traversal::Action Renderer::expand(HeapNode h) {
 
 
 float Renderer::nodeError(uint32_t n, bool &visible) {
-	Node &node = ((Nexus *)nexus)->nodes[n];
+	Node &node = static_cast<GLNexus *>(nexus)->nodes[n];
 	return metric.getError(node.sphere, node.error, visible); //here we must use the saturated radius.
 	//vcg::Sphere3f sphere = node.tightSphere();
 	//return metric.getError(sphere, node.error, visible); //here we must use the saturated radius.

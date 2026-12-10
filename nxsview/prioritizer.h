@@ -11,7 +11,7 @@ class Prioritizer: public MetricTraversal {
 
   Prioritizer(): bias(1.0f), prefetch(200), prefetched(10) {}
 
-  void prioritize(Nexus *nx, uint32_t frame);
+  void prioritize(GLNexus *nx, uint32_t frame);
 
   void setBias(float _bias) { bias = _bias; }
   //number of nodes traversed after the termination condition is met.

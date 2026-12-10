@@ -58,12 +58,12 @@ public:
 
 protected:
 	void beginRender(const RenderOptions &options) override;
-	void renderSelected(Nexus *nexus, const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
 	void endRender(const RenderOptions &options) override;
 
 private:
 	struct GeometryKey {
-		Nexus *nexus;
+		GLNexus *nexus;
 		uint32_t node;
 
 		bool operator==(const GeometryKey &other) const noexcept {
@@ -86,7 +86,7 @@ private:
 	};
 
 	struct TextureKey {
-		Nexus *nexus;
+		GLNexus *nexus;
 		uint32_t texture;
 
 		bool operator==(const TextureKey &other) const noexcept {
@@ -144,11 +144,11 @@ private:
 	bool createGeometryBuffers();
 	bool createBindingsAndPipelines();
 	bool ensureUniformCapacity(std::size_t drawCount);
-	bool ensureGeometry(Nexus *nexus, uint32_t node, GeometryEntry *&entry);
-	QRhiTexture *textureFor(Nexus *nexus, uint32_t texture);
+	bool ensureGeometry(GLNexus *nexus, uint32_t node, GeometryEntry *&entry);
+	QRhiTexture *textureFor(GLNexus *nexus, uint32_t texture);
 	bool evictGeometry();
 	bool evictTexture();
-	void appendDraw(Nexus *nexus, uint32_t node, const GeometryEntry &geometry,
+	void appendDraw(GLNexus *nexus, uint32_t node, const GeometryEntry &geometry,
 	                uint32_t firstIndex, uint32_t indexCount, bool points,
 	                const RenderOptions &options, uint32_t texture,
 	                const QColor &color);
@@ -191,7 +191,7 @@ private:
 	std::unordered_map<GeometryKey, GeometryEntry, GeometryKeyHash> geometry;
 	std::unordered_map<TextureKey, TextureEntry, TextureKeyHash> textures;
 #ifdef NXSVIEW_DEBUG_NODE_LOADING
-	std::vector<std::pair<Nexus *, uint32_t>> pendingGeometryUploads;
+	std::vector<std::pair<GLNexus *, uint32_t>> pendingGeometryUploads;
 #endif
 	std::vector<DrawCall> draws;
 	std::vector<std::unique_ptr<QRhiShaderResourceBindings>> frameBindings;

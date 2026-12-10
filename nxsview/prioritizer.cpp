@@ -5,7 +5,7 @@
 using namespace nx;
 
 //traverse the dag computing errors and assigning priorities
-void Prioritizer::prioritize(Nexus *nx, uint32_t frame) {
+void Prioritizer::prioritize(GLNexus *nx, uint32_t frame) {
     current_frame = frame;
     prefetched = 0;
     if(!nx->isReady()) return;
