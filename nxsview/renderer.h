@@ -67,14 +67,14 @@ public:
 	Renderer():
 		mode(TRIANGLES | NORMALS | COLORS | TEXTURES),
 		cone_culling(false), frustum_culling(true), occlusion_culling(false),
-		target_error(1.0f), max_rendered(0), controller(NULL), frame(0) {}
+		target_error(1.0f), max_rendered(0), frame(0) {}
 
 	void startFrame();
 	virtual void getView() = 0;
 	void getView(const float *proj, const float *modelview, const int *viewport);
 	void nearFar(GLNexus *instance, float &near_distance, float &far_distance);
 	void render(GLNexus *instance, bool getview = true, int wait = 0);
-	void endFrame();
+	virtual void endFrame();
 
 	void setMode(Mode mode, bool on);
 	void setConeCulling(bool on) { cone_culling = on; }
@@ -89,7 +89,7 @@ public:
 	void resetStats() { stats.resetAll(); }
 
 protected:
-	Controller *controller;
+	virtual void setCurrentController(Controller *) {}
 	//    uint32_t current_rendered;
 
 	uint32_t frame;                //enough for 4 years of 30fps.

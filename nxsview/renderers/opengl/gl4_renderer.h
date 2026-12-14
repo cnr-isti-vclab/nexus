@@ -1,20 +1,33 @@
 #ifndef NX_GL4_RENDERER_H
 #define NX_GL4_RENDERER_H
 
-#include "gl_renderer.h"
+#include "../../renderer.h"
 
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
 
+#include <QMatrix4x4>
+#include <QOpenGLShaderProgram>
+#include <QVector3D>
+
 namespace nx {
 
-class GL4Renderer : public GLRenderer {
+class GL4Renderer : public Renderer {
 public:
+	using Renderer::getView;
+
+	bool initialize();
 	void releaseResources();
+	void setViewMatrices(const QMatrix4x4 &projection,
+	                     const QMatrix4x4 &modelView,
+	                     const QVector3D &lightDirection,
+	                     const int *viewport);
+	void setMeshColor(Rgba8 color) { color.a = 255; meshColor = color; }
+	void getView() override;
 	void setRamCapacity(uint64_t bytes) override { ramCapacity = bytes; }
 	void setGpuCapacity(uint64_t bytes) override { gpuCapacity = bytes; }
-	void endFrame() {}
+	void endFrame() override {}
 
 	uint64_t ramUsage() const { return usedRamBytes; }
 	uint64_t gpuUsage() const { return usedGpuBytes; }
@@ -23,6 +36,9 @@ public:
 
 protected:
 	Action expand(HeapNode node) override;
+	void beginRender(const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
+	void endRender(const RenderOptions &options) override;
 
 private:
 	struct MacronodeResidency {
@@ -48,6 +64,14 @@ private:
 	uint64_t gpuCapacity = 256ull * 1000 * 1000;
 	uint64_t usedRamBytes = 0;
 	uint64_t usedGpuBytes = 0;
+	QOpenGLShaderProgram program;
+	QMatrix4x4 projectionMatrix;
+	QMatrix4x4 modelViewMatrix;
+	QVector3D lightDirection{0.0f, 0.0f, 1.0f};
+	int currentViewport[4]{};
+	Rgba8 meshColor{255, 255, 255, 255};
+	unsigned int vertexArray = 0;
+	bool initialized = false;
 };
 
 } // namespace nx

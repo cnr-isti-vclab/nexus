@@ -10,6 +10,7 @@
 #include <QVector4D>
 
 #include "../../globalgl.h"
+#include "../../controller.h"
 #include "gl_nexus.h"
 
 using namespace nx;
@@ -153,6 +154,11 @@ void GLRenderer::setViewMatrices(const QMatrix4x4 &projection,
 void GLRenderer::getView() {
 	Renderer::getView(projectionMatrix.constData(), modelViewMatrix.constData(),
 	                  currentViewport);
+}
+
+void GLRenderer::endFrame() {
+	if(controller)
+		controller->endFrame();
 }
 
 void GLRenderer::beginRender(const RenderOptions &) {

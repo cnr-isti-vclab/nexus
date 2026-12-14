@@ -167,6 +167,7 @@ public:
 
 	std::string url;
 	uint32_t nroots;
+	bool loaded;
 
 	NexusData();
 	virtual ~NexusData();

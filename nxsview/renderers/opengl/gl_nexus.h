@@ -46,10 +46,7 @@ public:
 	uint64_t dropGpu(uint32_t node);
 
 	void initIndex();
-	void loadIndex();
-	void loadIndex(char *buffer);
 
-	bool loaded;
 	bool http_stream;
 
 	//tempoarary texture loading from file

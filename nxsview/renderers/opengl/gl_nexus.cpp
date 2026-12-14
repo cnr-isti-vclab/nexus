@@ -50,7 +50,7 @@ void _glCheckError(const char *file, int line) {
 }
 
 
-GLNexus::GLNexus(Controller *control): controller(control), loaded(false), http_stream(false) {
+GLNexus::GLNexus(Controller *control): controller(control), http_stream(false) {
 }
 
 GLNexus::~GLNexus() {
@@ -112,16 +112,6 @@ void GLNexus::initIndex() {
 		tokens[i].nexus = this;
 		tokens[i].node = i;
 	}
-}
-
-void GLNexus::loadIndex(char *buffer) {
-	NexusData::loadIndex(buffer);
-
-	loaded = true;
-}
-void GLNexus::loadIndex() {
-	NexusData::loadIndex();
-	loaded = true;
 }
 
 

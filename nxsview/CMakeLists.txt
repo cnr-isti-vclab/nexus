@@ -21,9 +21,13 @@ set(VIEW_HEADERS
 	gpu_cache.h
 	metric.h
 	nxsview.h
+	nexus3d.h
+	nexus_cache.h
+	nexus_renderer.h
 	prioritizer.h
 	ram_cache.h
 	renderer.h
+	renderers/geometry_cache.h
 	scene.h
 	token.h
 	trackball.h
@@ -31,6 +35,7 @@ set(VIEW_HEADERS
 	renderers/opengl/gl_nxsview.h
 	renderers/opengl/gl_nexus.h
 	renderers/opengl/gl_renderer.h
+	renderers/opengl/gl_page.h
 	renderers/opengl/gl4_renderer.h
 	renderers/qrhi/rhi_nxsview.h
 	renderers/qrhi/rhi_renderer.h
@@ -49,10 +54,12 @@ set(VIEW_SOURCES
 	nxsview.cpp
 	ram_cache.cpp
 	renderer.cpp
+	renderers/geometry_cache.cpp
 	scene.cpp
 	renderers/opengl/gl_nxsview.cpp
 	renderers/opengl/gl_nexus.cpp
 	renderers/opengl/gl_renderer.cpp
+	renderers/opengl/gl_page.cpp
 	renderers/opengl/gl4_renderer.cpp
 	renderers/qrhi/rhi_nxsview.cpp
 	renderers/qrhi/rhi_renderer.cpp

@@ -131,7 +131,7 @@ void Renderer::nearFar(GLNexus *nexus, float &neard, float &fard) {
 }
 
 void Renderer::render(GLNexus *nexus, bool get_view, int wait ) {
-	controller = nexus->controller;
+	setCurrentController(nexus->controller);
 	if(!nexus->isReady()) return;
 	
 	if(get_view) getView();
@@ -197,8 +197,6 @@ void Renderer::render(GLNexus *nexus, bool get_view, int wait ) {
 }
 
 void Renderer::endFrame() {
-	if(controller)
-		controller->endFrame();
 	//current_error = stats.total_error;
 	//current_rendered = stats.total_rendered;
 	

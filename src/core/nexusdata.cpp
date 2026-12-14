@@ -152,7 +152,9 @@ uint16_t *NodeData::faces(Signature &sig, uint32_t nvert, char *mem) {
 }
 
 
-NexusData::NexusData(): nodes(0), patches(0), textures(0), nodedata(0), texturedata(0), nroots(0) {
+NexusData::NexusData():
+	nodes(0), patches(0), textures(0), nodedata(0), texturedata(0), nroots(0),
+	loaded(false) {
 	file = new QTNexusFile();
 }
 
@@ -462,6 +464,7 @@ void NexusData::loadIndex() {
 	file->read((char *)patches, sizeof(Patch)*header.n_patches);
 	file->read((char *)textures, sizeof(Texture)*header.n_textures);
 	countRoots();
+	loaded = true;
 }
 
 void NexusData::loadIndex(char *buffer) {
@@ -566,6 +569,7 @@ void NexusData::loadIndex(char *buffer) {
 			header.sphere = Sphere(center, radius);
 		}
 		countRoots();
+		loaded = true;
 		return;
 	}
 
@@ -581,6 +585,7 @@ void NexusData::loadIndex(char *buffer) {
 	memcpy(textures, buffer, size);
 
 	countRoots();
+	loaded = true;
 }
 
 uint32_t NexusData::size(uint32_t node) {

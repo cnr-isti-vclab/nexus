@@ -261,15 +261,26 @@ void GLNxsview::paintGL() {
 	QMatrix4x4 projection;
 	projection.perspective(fov, aspect, 0.1f, 1000.0f);
 
-	nx::GLRenderer &active = activeRenderer();
-	active.setMeshColor(color);
+	nx::Renderer &active = activeRenderer();
+	if(useGl4Renderer)
+		gl4Renderer.setMeshColor(color);
+	else
+		renderer.setMeshColor(color);
 	active.startFrame();
+	auto setViewMatrices = [&](const QMatrix4x4 &viewProjection,
+	                           const QMatrix4x4 &modelView,
+	                           const QVector3D &light, const int *viewPort) {
+		if(useGl4Renderer)
+			gl4Renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
+		else
+			renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
+	};
 	float znear = 1e20f;
 	float zfar = 0;
 	for(const Scene::Node &node : scene.nodes) {
 		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
 		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		active.setViewMatrices(projection, modelView, lightDirection, viewport);
+		setViewMatrices(projection, modelView, lightDirection, viewport);
 		if(extracting)
 			active.getView();
 		active.nearFar(node.nexus, znear, zfar);
@@ -296,7 +307,7 @@ void GLNxsview::paintGL() {
 	for(const Scene::Node &node : scene.nodes) {
 		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
 		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		active.setViewMatrices(projection, modelView, lightDirection, viewport);
+		setViewMatrices(projection, modelView, lightDirection, viewport);
 		active.render(node.nexus, extracting);
 	}
 	if(extracting) {

@@ -85,8 +85,8 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent* e);
 	void keyReleaseEvent(QKeyEvent* e);
 	void keyPressEvent(QKeyEvent* e);
-	nx::GLRenderer &activeRenderer() {
-		return useGl4Renderer ? static_cast<nx::GLRenderer &>(gl4Renderer) : renderer;
+	nx::Renderer &activeRenderer() {
+		return useGl4Renderer ? static_cast<nx::Renderer &>(gl4Renderer) : renderer;
 	}
 
 private:

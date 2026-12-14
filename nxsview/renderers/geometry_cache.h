@@ -2,10 +2,19 @@
 #define NX_GEOMETRY_CACHE_H
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <vector>
+
+struct TextureData {
+	const char *data;
+	size_t size;
+};
 
 struct GeometryOffset {
 	uint64_t index;
@@ -14,14 +23,23 @@ struct GeometryOffset {
 
 class Page {
 public:
-	uint64_t capacity;
-	uint64_t used;
 	uint64_t index_size;
 	uint64_t vertex_size;
-	uint64_t first_empty;
+	uint64_t texture_bytes_per_layer;
+
+	uint32_t page_id;
+	uint32_t capacity;
+	uint32_t used;
+	uint32_t first_empty;
+
+	uint32_t texture_width;
+	uint8_t texture_size_exponent;
+	uint8_t texture_count;
+
 	std::vector<bool> bins;
 
-	Page(uint64_t capacity, uint64_t index_size, uint64_t vertex_size);
+	Page(uint32_t page_id, uint32_t capacity, uint64_t index_size,
+	     uint64_t vertex_size, uint8_t texture_size_exponent, uint8_t texture_count);
 	virtual ~Page() = default;
 
 	bool full() const { return used >= capacity; }
@@ -30,93 +48,63 @@ public:
 	}
 	void clear(uint32_t bin);
 	uint32_t setbin(const char *index_data, uint32_t index_data_size,
-	                const char *vertex_data, uint32_t vertex_data_size);
+	                const char *vertex_data, uint32_t vertex_data_size,
+	                const std::vector<TextureData> &textures);
 
 	virtual void create(const char *index_data, const char *vertex_data,
-	                    GeometryOffset offset, uint32_t index_size,
-	                    uint32_t vertex_size) = 0;
-	virtual void remove(GeometryOffset offset) = 0;
+	                    GeometryOffset offset, uint32_t bin,
+	                    uint32_t index_size, uint32_t vertex_size,
+	                    const std::vector<TextureData> &textures) = 0;
+	virtual void remove(GeometryOffset offset, uint32_t bin) = 0;
 };
 
 class RamPage : public Page {
 public:
-	char *index = nullptr;
-	char *vertex = nullptr;
+	std::unique_ptr<char[]> index;
+	std::unique_ptr<char[]> vertex;
+	std::vector<std::unique_ptr<char[]>> textures;
 
-	RamPage(uint64_t capacity, uint64_t index_size, uint64_t vertex_size);
+	RamPage(uint32_t page_id, uint32_t capacity, uint64_t index_size,
+	        uint64_t vertex_size, uint8_t texture_size_exponent, uint8_t texture_count);
 	~RamPage() override;
 
 	void create(const char *index_data, const char *vertex_data,
-	            GeometryOffset offset, uint32_t index_size,
-	            uint32_t vertex_size) override;
-	void remove(GeometryOffset offset) override;
+	            GeometryOffset offset, uint32_t bin, uint32_t index_size,
+	            uint32_t vertex_size, const std::vector<TextureData> &textures) override;
+	void remove(GeometryOffset offset, uint32_t bin) override;
 };
 
-template<class PageType>
 class Cache {
 public:
-	uint64_t capacity;    //bumber of bins in the cache
-	uint64_t used;        //number of bins currently used
-	uint64_t page_size;   //number of bins per page
+	using PageFactory = std::function<Page *(uint32_t, uint32_t, uint64_t,
+	                                         uint64_t, uint8_t, uint8_t)>;
+
 	uint64_t index_size;  //size of the index data per bin
 	uint64_t vertex_size; //size of the vertex data per bin
-	uint64_t bins_per_page;
-	uint64_t first_empty; //index of the first empty page in the cache
 
-	std::vector<PageType> pages;
+	uint32_t capacity;    //number of bins in the cache
+	uint32_t used;        //number of bins currently used
+	uint32_t bins_per_page;
 
-	Cache(uint64_t capacity, uint64_t page_size,
-	      uint64_t index_size, uint64_t vertex_size):
-		capacity(capacity), used(0), page_size(page_size),
-		index_size(index_size), vertex_size(vertex_size),
-		bins_per_page(page_size), first_empty(0) {
-		if(!page_size)
-			throw std::invalid_argument("geometry cache page size must be positive");
-	}
+	uint32_t page_slots = 0;
+
+	std::multimap<int, std::unique_ptr<Page>> pages; //grouped by texture size exponent
+	std::map<uint32_t, Page *> page_by_id;
+
+	Cache(uint32_t capacity, uint32_t bins_per_page,
+	      uint64_t index_size, uint64_t vertex_size, PageFactory create_page);
+	~Cache();
+	Cache(const Cache &) = delete;
+	Cache &operator=(const Cache &) = delete;
 
 	uint32_t setBin(const char *index_data, uint32_t index_data_size,
-	                const char *vertex_data, uint32_t vertex_data_size) {
-		if(index_data_size > index_size || vertex_data_size > vertex_size)
-			throw std::length_error("geometry data exceeds the cache bin capacity");
+	                const char *vertex_data, uint32_t vertex_data_size,
+	                uint8_t texture_size_exponent,
+	                const std::vector<TextureData> &textures);
+	void clear(uint32_t bin);
 
-		uint64_t page_index = first_empty;
-		while(page_index < pages.size() && pages[page_index].full())
-			++page_index;
-
-		if(page_index == pages.size()) {
-			const uint64_t first_bin = page_index * page_size;
-			if(first_bin >= capacity)
-				throw std::length_error("geometry cache is full");
-			const uint64_t page_capacity =
-				std::min(page_size, capacity - first_bin);
-			pages.emplace_back(page_capacity, index_size, vertex_size);
-		}
-
-		const uint32_t local_bin = pages[page_index].setbin(
-			index_data, index_data_size, vertex_data, vertex_data_size);
-		const uint64_t global_bin = page_index * bins_per_page + local_bin;
-
-		++used;
-		first_empty = page_index;
-		while(first_empty < pages.size() && pages[first_empty].full())
-			++first_empty;
-		return static_cast<uint32_t>(global_bin);
-	}
-
-	void clear(uint32_t bin) {
-
-		const uint64_t page_index = bin / bins_per_page;
-		const uint32_t local_bin = static_cast<uint32_t>(bin % bins_per_page);
-		if(page_index >= pages.size() || local_bin >= pages[page_index].capacity)
-			throw std::out_of_range("invalid geometry cache bin");
-
-		const bool was_used = pages[page_index].bins[local_bin];
-		pages[page_index].clear(local_bin);
-		if(was_used) {
-			--used;
-			first_empty = std::min(first_empty, page_index);
-		}
-	}
+private:
+	PageFactory create_page;
 };
 
 #endif // NX_GEOMETRY_CACHE_H
