@@ -30,7 +30,8 @@ protected:
 		this->controller = controller;
 	}
 	void beginRender(const RenderOptions &options) override;
-	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options,
+	                    const RenderSettings &settings) override;
 	void endRender(const RenderOptions &options) override;
 
 private:

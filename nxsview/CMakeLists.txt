@@ -24,8 +24,10 @@ set(VIEW_HEADERS
 	nexus3d.h
 	nexus_cache.h
 	nexus_renderer.h
+	nexus_traversal.h
 	prioritizer.h
 	ram_cache.h
+	render_options.h
 	renderer.h
 	renderers/geometry_cache.h
 	scene.h
@@ -37,6 +39,7 @@ set(VIEW_HEADERS
 	renderers/opengl/gl_renderer.h
 	renderers/opengl/gl_page.h
 	renderers/opengl/gl4_renderer.h
+	renderers/opengl/gl_nexus_page_renderer.h
 	renderers/qrhi/rhi_nxsview.h
 	renderers/qrhi/rhi_renderer.h
 	renderers/qrhi/gpu_cache_allocator.h
@@ -52,6 +55,10 @@ set(VIEW_SOURCES
 	frustum.cpp
 	main.cpp
 	nxsview.cpp
+	nexus3d.cpp
+	nexus_cache.cpp
+	nexus_renderer.cpp
+	nexus_traversal.cpp
 	ram_cache.cpp
 	renderer.cpp
 	renderers/geometry_cache.cpp
@@ -61,6 +68,7 @@ set(VIEW_SOURCES
 	renderers/opengl/gl_renderer.cpp
 	renderers/opengl/gl_page.cpp
 	renderers/opengl/gl4_renderer.cpp
+	renderers/opengl/gl_nexus_page_renderer.cpp
 	renderers/qrhi/rhi_nxsview.cpp
 	renderers/qrhi/rhi_renderer.cpp
 	renderers/qrhi/qrhi_window.cpp

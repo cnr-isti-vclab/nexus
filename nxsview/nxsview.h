@@ -39,12 +39,13 @@ public:
     virtual ~Nxsview() = default;
 
 	Scene scene;
+
     nx::Rgba8 colorBottom;
     nx::Rgba8 colorTop;
     nx::Rgba8 color;
 
-    void checkForUpdate();
     void lightTrackball(bool on) { default_trackball = !on; }
+
     void setTriangles(bool on);
     void setNormals(bool on);
     void setColors(bool on);
@@ -54,7 +55,6 @@ public:
     void setInfo(bool on);
     void setPrimitives(double e);
     void setError(double e);
-    void setFps(float fps) { getRenderer().setFps(fps); }
     void setGpu(double e);
     void setRam(double d);
     void setColor(QWidget *parent);
@@ -69,14 +69,13 @@ public:
 
 protected:
     virtual void requestUpdate() = 0;
-    virtual nx::Renderer &getRenderer() = 0;
+    nx::RenderSettings renderSettings;
 
     Trackball trackball;
     Trackball::Pose saved_pose;
     Trackball trackball_light;
     bool default_trackball;
-    int button;
-    bool extracting;
+    int button; //mouse button currently clicked.
 
     std::vector<Trackball::Pose> viewpoints;
     quint32 current_viewpoint;
@@ -87,8 +86,6 @@ protected:
     bool hasToPick;
     int pickX;
     int pickY;
-    float fov;
-    bool info;
 
     void handleWheelEvent(QWheelEvent *event, int height);
     void handleMouseMoveEvent(QMouseEvent *event, int height);

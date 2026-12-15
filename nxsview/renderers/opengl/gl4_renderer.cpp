@@ -158,7 +158,8 @@ void GL4Renderer::beginRender(const RenderOptions &) {
 	program.setUniformValue("meshTexture", 0);
 }
 
-void GL4Renderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
+void GL4Renderer::renderSelected(GLNexus *nexus, const RenderOptions &options,
+                                 const RenderSettings &settings) {
 	auto *gl = currentGLFunctions();
 	const Signature &signature = nexus->header.signature;
 	const VertexElement &vertexFormat = signature.vertex;
@@ -182,13 +183,11 @@ void GL4Renderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 
 		++stats.node_rendered;
 		const Sphere sphere = node.tightSphere();
-		if(frustum_culling && metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
+		if(settings.frustum_culling &&
+		   metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
 			++stats.frustum_culled;
 			continue;
 		}
-		if(nexus->header.version != 5 && cone_culling &&
-		   node.cone.Backface(sphere, metric.frustum.viewPoint()))
-			continue;
 
 		NodeData &data = nexus->nodedata[nodeIndex];
 		assert(data.memory);
@@ -240,7 +239,7 @@ void GL4Renderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 				Rgba8 patchColor = options.draw_colors
 					? Rgba8{255, 255, 255, 255}
 					: meshColor;
-				if(mode & PATCHES) {
+				if(settings.mode & RenderSettings::PATCHES) {
 					patchColor = Rgba8{
 						static_cast<uint8_t>(((nodeIndex % 16) * 135) % 127 + 127),
 						static_cast<uint8_t>(((nodeIndex % 7) * 57) % 127 + 127),
@@ -453,8 +452,9 @@ Traversal::Action GL4Renderer::expand(HeapNode h) {
 	}
 
 	if(h.node != 0 &&
-	   (h.error < target_error ||
-	    (max_rendered && stats.instance_rendered > max_rendered)))
+	   (h.error < frameSettings->target_error ||
+	    (frameSettings->max_rendered &&
+	     stats.instance_rendered > frameSettings->max_rendered)))
 		return BLOCK;
 
 	if(!ensureResident(nexus, h.node))

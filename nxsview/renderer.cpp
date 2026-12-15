@@ -40,7 +40,7 @@ using namespace nx;
 void Stats::resetAll() {
 	//memset(this, 0, sizeof(Stats)); //fast hack.
 	rendered = patch_rendered = node_rendered = instance_rendered = 0;
-	frustum_culled = cone_culled = occlusion_culled = 0;
+	frustum_culled = 0;
 	error = instance_error = 0;
 }
 
@@ -130,9 +130,16 @@ void Renderer::nearFar(GLNexus *nexus, float &neard, float &fard) {
 	if(fd > fard) fard = fd;
 }
 
-void Renderer::render(GLNexus *nexus, bool get_view, int wait ) {
+void Renderer::render(GLNexus *nexus, const RenderSettings &settings,
+                      bool get_view, int wait ) {
 	setCurrentController(nexus->controller);
 	if(!nexus->isReady()) return;
+
+	frameSettings = &settings;
+	struct FrameSettingsGuard {
+		const RenderSettings *&settings;
+		~FrameSettingsGuard() { settings = nullptr; }
+	} frameSettingsGuard{frameSettings};
 	
 	if(get_view) getView();
 	
@@ -174,17 +181,10 @@ void Renderer::render(GLNexus *nexus, bool get_view, int wait ) {
 	traverse(nexus);
 	stats.instance_rendered = 0;
 	
-	const Signature &sig = nexus->header.signature;
-	const RenderOptions options {
-		sig.vertex.hasNormals() && (mode & NORMALS),
-		sig.vertex.hasColors() && (mode & COLORS) && !(mode & PATCHES),
-		sig.face.hasIndex() && (mode & TRIANGLES),
-		nexus->header.n_textures && (mode & TEXTURES),
-		sig.vertex.hasTextures() && (mode & TEXTURES)
-	};
+	const RenderOptions options = settings.optionsFor(nexus->header.signature);
 
 	beginRender(options);
-	renderSelected(nexus, options);
+	renderSelected(nexus, options, settings);
 
 	for(unsigned int i = 0; i < locked.size(); i++)
 		locked[i]->unlock();
@@ -206,11 +206,6 @@ void Renderer::endFrame() {
 	//tenere traccia dei controllers?
 }
 
-void Renderer::setMode(Renderer::Mode m, bool on) {
-	if(on) mode |= m;
-	else mode &= ~m;
-}
-
 Traversal::Action Renderer::expand(HeapNode h) {
 	if(h.node > last_node) last_node = h.node;
 	
@@ -224,8 +219,9 @@ Traversal::Action Renderer::expand(HeapNode h) {
 	
 	nx->controller->addToken(&token);
 	
-	if(h.node != 0 && (h.error < target_error ||
-					   (max_rendered && stats.instance_rendered > max_rendered))) {
+	if(h.node != 0 && (h.error < frameSettings->target_error ||
+					   (frameSettings->max_rendered &&
+					    stats.instance_rendered > frameSettings->max_rendered))) {
 		return BLOCK;
 	}
 	

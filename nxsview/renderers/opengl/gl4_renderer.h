@@ -25,8 +25,8 @@ public:
 	                     const int *viewport);
 	void setMeshColor(Rgba8 color) { color.a = 255; meshColor = color; }
 	void getView() override;
-	void setRamCapacity(uint64_t bytes) override { ramCapacity = bytes; }
-	void setGpuCapacity(uint64_t bytes) override { gpuCapacity = bytes; }
+	void setRamCapacity(uint64_t bytes) { ramCapacity = bytes; }
+	void setGpuCapacity(uint64_t bytes) { gpuCapacity = bytes; }
 	void endFrame() override {}
 
 	uint64_t ramUsage() const { return usedRamBytes; }
@@ -37,7 +37,8 @@ public:
 protected:
 	Action expand(HeapNode node) override;
 	void beginRender(const RenderOptions &options) override;
-	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options,
+	                    const RenderSettings &settings) override;
 	void endRender(const RenderOptions &options) override;
 
 private:

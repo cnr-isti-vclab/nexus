@@ -172,7 +172,8 @@ void GLRenderer::beginRender(const RenderOptions &) {
 	program.setUniformValue("meshTexture", 0);
 }
 
-void GLRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
+void GLRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options,
+                                const RenderSettings &settings) {
 	auto *gl = currentGLFunctions();
 	const Signature &signature = nexus->header.signature;
 	const VertexElement &vertexFormat = signature.vertex;
@@ -196,13 +197,11 @@ void GLRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 
 		++stats.node_rendered;
 		const Sphere sphere = node.tightSphere();
-		if(frustum_culling && metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
+		if(settings.frustum_culling &&
+		   metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
 			++stats.frustum_culled;
 			continue;
 		}
-		if(nexus->header.version != 5 && cone_culling &&
-		   node.cone.Backface(sphere, metric.frustum.viewPoint()))
-			continue;
 
 		NodeData &data = nexus->nodedata[nodeIndex];
 		assert(data.memory);
@@ -254,7 +253,7 @@ void GLRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 				Rgba8 patchColor = options.draw_colors
 					? Rgba8{255, 255, 255, 255}
 					: meshColor;
-				if(mode & PATCHES) {
+				if(settings.mode & RenderSettings::PATCHES) {
 					patchColor = Rgba8{
 						static_cast<uint8_t>(((nodeIndex % 16) * 135) % 127 + 127),
 						static_cast<uint8_t>(((nodeIndex % 7) * 57) % 127 + 127),

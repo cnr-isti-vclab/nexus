@@ -30,38 +30,35 @@ using namespace std;
 using namespace nx;
 
 Nxsview::Nxsview():
-    default_trackball(true), button(Trackball::BUTTON_NONE), extracting(true),
+    default_trackball(true), button(Trackball::BUTTON_NONE),
     current_viewpoint(static_cast<quint32>(-1)), current_time(-1), playing(false),
-    hasToPick(false), pickX(0), pickY(0), fov(60), info(false) {
+    hasToPick(false), pickX(0), pickY(0) {
     colorBottom = Rgba8{64, 64, 128, 1};
     colorTop = Rgba8{0, 0, 0, 1};
     color = Rgba8{200, 200, 200, 1};
 }
 
-void Nxsview::checkForUpdate() {
-    if(scene.controller.hasCacheChanged())
-        requestUpdate();
-}
-
-void Nxsview::setTriangles(bool on) { getRenderer().setMode(Renderer::TRIANGLES, on); requestUpdate(); }
-void Nxsview::setNormals(bool on) { getRenderer().setMode(Renderer::NORMALS, on); requestUpdate(); }
-void Nxsview::setColors(bool on) { getRenderer().setMode(Renderer::COLORS, on); requestUpdate(); }
-void Nxsview::setPatches(bool on) { getRenderer().setMode(Renderer::PATCHES, on); requestUpdate(); }
-void Nxsview::setExtraction(bool on) { extracting = on; requestUpdate(); }
-void Nxsview::setFov(int value) { fov = value; requestUpdate(); }
-void Nxsview::setInfo(bool on) { info = on; requestUpdate(); }
-void Nxsview::setPrimitives(double value) { getRenderer().setMaxPrimitives(static_cast<uint32_t>(value * (1 << 20))); }
-void Nxsview::setError(double value) { getRenderer().setError(value); requestUpdate(); }
-void Nxsview::setGpu(double value) {
+void Nxsview::setTriangles(bool on)  { renderSettings.setMode(RenderSettings::TRIANGLES, on); requestUpdate(); }
+void Nxsview::setNormals(bool on)    { renderSettings.setMode(RenderSettings::NORMALS, on); requestUpdate(); }
+void Nxsview::setColors(bool on)     { renderSettings.setMode(RenderSettings::COLORS, on); requestUpdate(); }
+void Nxsview::setPatches(bool on)    { renderSettings.setMode(RenderSettings::PATCHES, on); requestUpdate(); }
+void Nxsview::setExtraction(bool on) { renderSettings.extracting = on; requestUpdate(); }
+void Nxsview::setFov(int value)      { renderSettings.fov = value; requestUpdate(); }
+void Nxsview::setInfo(bool on)       { renderSettings.info = on; requestUpdate(); }
+void Nxsview::setPrimitives(double value) { renderSettings.setMaxPrimitives(static_cast<uint32_t>(value * (1 << 20))); }
+void Nxsview::setError(double value)      { renderSettings.setError(value); requestUpdate(); }
+void Nxsview::setGpu(double value)        {
     const uint64_t capacity = static_cast<uint64_t>(value * (1 << 20));
-    scene.controller.setGpu(capacity);
-    getRenderer().setGpuCapacity(capacity);
+    if(scene.nexusModels.empty())
+        scene.controller.setGpu(capacity);
+    renderSettings.setGpuCapacity(capacity);
     requestUpdate();
 }
 void Nxsview::setRam(double value) {
     const uint64_t capacity = static_cast<uint64_t>(value * (1 << 20));
-    scene.controller.setRam(capacity);
-    getRenderer().setRamCapacity(capacity);
+    if(scene.nexusModels.empty())
+        scene.controller.setRam(capacity);
+    renderSettings.setRamCapacity(capacity);
     requestUpdate();
 }
 

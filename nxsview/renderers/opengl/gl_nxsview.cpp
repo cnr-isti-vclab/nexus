@@ -11,7 +11,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSurfaceFormat>
-#include <QTimer>
 #include <QVector4D>
 #include <QWheelEvent>
 
@@ -91,6 +90,7 @@ bool initializeProgram(QOpenGLShaderProgram &program, const char *vertex,
 
 GLNxsview::GLNxsview(QWidget *parent, bool _share):
 	QOpenGLWidget(parent), Nxsview(), share(_share) {
+	nexusStats.fps = 0.0f;
 	QSurfaceFormat format;
 	format.setRenderableType(QSurfaceFormat::OpenGL);
 	format.setVersion(4, 3);
@@ -103,14 +103,6 @@ GLNxsview::GLNxsview(QWidget *parent, bool _share):
 	setFocusPolicy(Qt::StrongFocus);
 	setMouseTracking(true);
 
-	auto *timer = new QTimer(this);
-	timer->start(50);
-	QObject::connect(timer, &QTimer::timeout, this, &GLNxsview::checkForUpdate);
-}
-
-void GLNxsview::checkForUpdate() {
-	if(!useGl4Renderer)
-		Nxsview::checkForUpdate();
 }
 
 void GLNxsview::getSnapshot() {
@@ -137,7 +129,10 @@ void GLNxsview::initializeGL() {
 	auto *gl = currentGLFunctions();
 	while(gl->glGetError() != GL_NO_ERROR) {}
 
-	if(!(useGl4Renderer ? gl4Renderer.initialize() : renderer.initialize()) ||
+	const bool rendererInitialized = useNexusRenderer
+		? initializeNexusRenderer()
+		: (useGl4Renderer ? gl4Renderer.initialize() : renderer.initialize());
+	if(!rendererInitialized ||
 	   !initializeProgram(backgroundProgram, backgroundVertexShader,
 	                      backgroundFragmentShader) ||
 	   !initializeProgram(lineProgram, lineVertexShader, lineFragmentShader))
@@ -185,7 +180,21 @@ void GLNxsview::cleanupGL() {
 	                    this, &GLNxsview::cleanupGL);
 	makeCurrent();
 	auto *gl = currentGLFunctions();
-	if(useGl4Renderer)
+	if(useNexusRenderer) {
+		if(nexusCache)
+			nexusCache->stop();
+		nexusPageRenderer.releaseResources();
+		for(const std::shared_ptr<nx::Nexus3D> &model : scene.nexusModels) {
+			try {
+				model->resetCacheState();
+			} catch(const std::exception &error) {
+				qWarning() << "Failed to reset Nexus model cache state:"
+				           << error.what();
+			}
+		}
+		nexusCache.reset();
+		nexusModelIds.clear();
+	} else if(useGl4Renderer)
 		gl4Renderer.releaseResources();
 	else
 		renderer.releaseResources();
@@ -202,10 +211,99 @@ void GLNxsview::cleanupGL() {
 	doneCurrent();
 }
 
+bool GLNxsview::initializeNexusRenderer() {
+	if(!nexusPageRenderer.initialize())
+		return false;
+	try {
+		nexusCache = std::make_unique<nx::NexusCache>(
+			renderSettings.ram_capacity_bytes, renderSettings.gpu_capacity_bytes);
+		for(const std::shared_ptr<nx::Nexus3D> &model : scene.nexusModels) {
+			const nx::ModelCacheId id = nexusCache->registerModel(model);
+			nexusModelIds.emplace(model.get(), id);
+		}
+		nexusCache->start();
+		return true;
+	} catch(const std::exception &error) {
+		qWarning() << "Failed to initialize Nexus cache:" << error.what();
+		if(nexusCache)
+			nexusCache->stop();
+		nexusCache.reset();
+		nexusModelIds.clear();
+		nexusPageRenderer.releaseResources();
+		return false;
+	}
+}
+
 void GLNxsview::resizeGL(int w, int h) {
 	currentGLFunctions()->glViewport(0, 0, w, h);
 	if(h > 0)
 		trackball.pixel_size = trackball_light.pixel_size = 2.0f / h;
+}
+
+void GLNxsview::renderNexusFrame(
+	const QMatrix4x4 &projection, const QVector3D &lightDirection,
+	const int *viewport, const std::vector<QMatrix4x4> &modelViews) {
+	if(!nexusCache)
+		throw std::logic_error("Nexus cache is not initialized");
+
+	nexusCache->setRamCapacity(renderSettings.ram_capacity_bytes);
+	nexusCache->setGpuCapacity(renderSettings.gpu_capacity_bytes);
+	nexusPageRenderer.executeDeviceUpdates(*nexusCache);
+	for(const std::string &error : nexusCache->takeErrors())
+		qWarning() << "Nexus cache error:" << error.c_str();
+
+	const auto now = std::chrono::steady_clock::now();
+	if(nexusStats.time != std::chrono::steady_clock::time_point{}) {
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			now - nexusStats.time).count();
+		if(elapsed > 0) {
+			const float fps = 1000.0f / static_cast<float>(elapsed);
+			nexusStats.fps = 0.1f * fps + 0.9f * nexusStats.fps;
+		}
+	}
+	nexusStats.resetAll();
+	nexusStats.time = now;
+
+	nx::CacheFrameRequest request;
+	request.generation = ++nexusGeneration;
+	std::map<nx::ModelCacheId, std::map<uint32_t, float>> priorities;
+	for(std::size_t instance = 0; instance < scene.nodes.size(); ++instance) {
+		const Scene::Node &sceneNode = scene.nodes[instance];
+		if(!sceneNode.nexus3d)
+			continue;
+		auto id = nexusModelIds.find(sceneNode.nexus3d.get());
+		if(id == nexusModelIds.end())
+			throw std::logic_error("Nexus scene model has not been registered with the cache");
+
+		nexusTraversal.metric.getView(projection.constData(),
+		                              modelViews[instance].constData(), viewport);
+		nx::InstanceDemand demand = nexusTraversal.select(
+			*sceneNode.nexus3d, id->second, instance, renderSettings);
+		if(!demand.render.nodes.empty())
+			request.render.push_back(std::move(demand.render));
+		for(const nx::NodePriority &priority : demand.load) {
+			float &error = priorities[id->second][priority.node];
+			error = std::max(error, priority.error);
+		}
+		nexusStats.instance_error = std::max(
+			nexusStats.instance_error, nexusTraversal.instance_error);
+	}
+
+	for(auto &[model, modelPriorities] : priorities) {
+		nx::ModelLoadRequest load;
+		load.model = model;
+		for(const auto &[node, error] : modelPriorities)
+			load.nodes.push_back({node, error});
+		request.load.push_back(std::move(load));
+	}
+	nexusStats.error = nexusStats.instance_error;
+
+	std::shared_ptr<const nx::CacheSnapshot> snapshot = nexusCache->snapshot();
+	nx::RenderCommandList commands =
+		nexusRenderer.render(request, *snapshot, renderSettings);
+	nexusCache->submit(std::move(request));
+	nexusPageRenderer.render(commands, *snapshot, renderSettings, modelViews,
+	                         projection, lightDirection, color, nexusStats);
 }
 
 void GLNxsview::paintGL() {
@@ -248,7 +346,7 @@ void GLNxsview::paintGL() {
 
 	const QSize outputSize(viewport[2], viewport[3]);
 	const float aspect = outputSize.width() / static_cast<float>(outputSize.height());
-	const float fovRadians = fov * static_cast<float>(M_PI) / 360.0f;
+	const float fovRadians = renderSettings.fov * static_cast<float>(M_PI) / 360.0f;
 	const float objectDistance = 1.0f / std::tan(fovRadians);
 	QMatrix4x4 cameraView;
 	cameraView.lookAt(QVector3D(0, 0, objectDistance), QVector3D(0, 0, 0),
@@ -259,14 +357,19 @@ void GLNxsview::paintGL() {
 		(cameraView * lightMatrix * QVector4D(0, 0, 1, 0)).toVector3D();
 
 	QMatrix4x4 projection;
-	projection.perspective(fov, aspect, 0.1f, 1000.0f);
+	projection.perspective(renderSettings.fov, aspect, 0.1f, 1000.0f);
 
-	nx::Renderer &active = activeRenderer();
-	if(useGl4Renderer)
-		gl4Renderer.setMeshColor(color);
-	else
-		renderer.setMeshColor(color);
-	active.startFrame();
+	nx::Renderer *active = useNexusRenderer ? nullptr : &activeRenderer();
+	if(active) {
+		if(useGl4Renderer) {
+			gl4Renderer.setRamCapacity(renderSettings.ram_capacity_bytes);
+			gl4Renderer.setGpuCapacity(renderSettings.gpu_capacity_bytes);
+			gl4Renderer.setMeshColor(color);
+		} else {
+			renderer.setMeshColor(color);
+		}
+		active->startFrame();
+	}
 	auto setViewMatrices = [&](const QMatrix4x4 &viewProjection,
 	                           const QMatrix4x4 &modelView,
 	                           const QVector3D &light, const int *viewPort) {
@@ -275,15 +378,34 @@ void GLNxsview::paintGL() {
 		else
 			renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
 	};
+	std::vector<QMatrix4x4> modelViews;
+	modelViews.reserve(scene.nodes.size());
 	float znear = 1e20f;
 	float zfar = 0;
 	for(const Scene::Node &node : scene.nodes) {
 		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
 		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		setViewMatrices(projection, modelView, lightDirection, viewport);
-		if(extracting)
-			active.getView();
-		active.nearFar(node.nexus, znear, zfar);
+		modelViews.push_back(modelView);
+		if(active) {
+			setViewMatrices(projection, modelView, lightDirection, viewport);
+			if(renderSettings.extracting)
+				active->getView();
+			active->nearFar(node.nexus, znear, zfar);
+		} else if(nx::NexusData *data = node.data(); data && data->loaded) {
+			const nx::Sphere &sphere = data->boundingSphere();
+			const QVector3D center = modelView.map(QVector3D(
+				sphere.Center()[0], sphere.Center()[1], sphere.Center()[2]));
+			const float radius = std::max({
+				modelView.mapVector(QVector3D(sphere.Radius(), 0, 0)).length(),
+				modelView.mapVector(QVector3D(0, sphere.Radius(), 0)).length(),
+				modelView.mapVector(QVector3D(0, 0, sphere.Radius())).length()
+			});
+			const float depth = -center.z();
+			if(depth + radius > 0) {
+				znear = std::min(znear, std::max(0.001f, depth - radius));
+				zfar = std::max(zfar, depth + radius);
+			}
+		}
 	}
 	if(zfar == 0)
 		zfar = 10.0f;
@@ -293,7 +415,7 @@ void GLNxsview::paintGL() {
 		znear = zfar / 1000.0f;
 
 	projection.setToIdentity();
-	projection.perspective(fov, aspect, znear, zfar);
+	projection.perspective(renderSettings.fov, aspect, znear, zfar);
 
 	if(!default_trackball) {
 		gl->glBindVertexArray(lineVertexArray);
@@ -304,17 +426,23 @@ void GLNxsview::paintGL() {
 		lineProgram.release();
 	}
 
-	for(const Scene::Node &node : scene.nodes) {
-		const QMatrix4x4 model = matrixFromColumnMajor(node.transform.m);
-		const QMatrix4x4 modelView = cameraView * trackballMatrix * model;
-		setViewMatrices(projection, modelView, lightDirection, viewport);
-		active.render(node.nexus, extracting);
-	}
-	if(extracting) {
-		if(useGl4Renderer)
-			gl4Renderer.endFrame();
-		else
-			renderer.endFrame();
+	if(useNexusRenderer) {
+		try {
+			renderNexusFrame(projection, lightDirection, viewport, modelViews);
+		} catch(const std::exception &error) {
+			qWarning() << "Nexus render failed:" << error.what();
+		} catch(const char *error) {
+			qWarning() << "Nexus render failed:"
+			           << (error ? error : "unknown error");
+		}
+	} else {
+		for(std::size_t instance = 0; instance < scene.nodes.size(); ++instance) {
+			setViewMatrices(projection, modelViews[instance], lightDirection, viewport);
+			active->render(scene.nodes[instance].nexus, renderSettings,
+			               renderSettings.extracting);
+		}
+		if(renderSettings.extracting)
+			active->endFrame();
 	}
 
 	if(hasToPick) {
@@ -343,9 +471,9 @@ void GLNxsview::paintGL() {
 	}
 
 	gl->glBindVertexArray(0);
-	if(info) {
+	if(renderSettings.info) {
 		QPainter painter(this);
-		const nx::Stats &stats = active.stats;
+		const nx::Stats &stats = useNexusRenderer ? nexusStats : activeRenderer().stats;
 		QStringList text;
 		text << QString("Fps: %1").arg(stats.fps, 0, 'f', 2);
 		text << QString("Err: %1").arg(stats.instance_error, 0, 'f', 2);
@@ -357,6 +485,13 @@ void GLNxsview::paintGL() {
 			text << QString("RAM resident: %1 / %2 Mb")
 			            .arg(gl4Renderer.ramUsage() / (1 << 20))
 			            .arg(gl4Renderer.getRamCapacity() / (1 << 20));
+		} else if(useNexusRenderer && nexusCache) {
+			text << QString("GPU resident: %1 / %2 Mb")
+			            .arg(nexusCache->gpuUsed() / (1 << 20))
+			            .arg(nexusCache->gpuCapacity() / (1 << 20));
+			text << QString("RAM resident: %1 / %2 Mb")
+			            .arg(nexusCache->ramUsed() / (1 << 20))
+			            .arg(nexusCache->ramCapacity() / (1 << 20));
 		} else {
 			text << QString("Gpu cache: %1 / %2 Mb")
 			            .arg(scene.controller.caches[1]->size() / (1 << 20))

@@ -28,7 +28,13 @@ for more details.
 
 #include "gl4_renderer.h"
 #include "gl_renderer.h"
+#include "gl_nexus_page_renderer.h"
+#include "../../nexus_renderer.h"
+#include "../../nexus_traversal.h"
 #include "../../nxsview.h"
+
+#include <memory>
+#include <unordered_map>
 
 class GLNxsview : public QOpenGLWidget, public Nxsview {
 	Q_OBJECT
@@ -38,15 +44,24 @@ public:
 	nx::GLRenderer renderer;
 	nx::GL4Renderer gl4Renderer;
 
-	void setUseGl4Renderer(bool use) { useGl4Renderer = use; }
+	void setUseGl4Renderer(bool use) {
+		useGl4Renderer = use;
+		if(use)
+			useNexusRenderer = false;
+	}
 	bool usesGl4Renderer() const { return useGl4Renderer; }
+	void setUseNexusRenderer(bool use) {
+		useNexusRenderer = use;
+		if(use)
+			useGl4Renderer = false;
+	}
+	bool usesNexusRenderer() const { return useNexusRenderer; }
 
 	GLNxsview(QWidget *parent = 0, bool share = true);
 	~GLNxsview();
 
 public slots:
 
-	void checkForUpdate();
 	void getSnapshot();
 
 	// Nxsview is not a QObject, so moc needs these forwarders for the .ui connections.
@@ -71,11 +86,15 @@ public slots:
 
 protected:
 	void requestUpdate() override { update(); }
-	nx::Renderer &getRenderer() override { return activeRenderer(); }
 	void initializeGL() override;
 	void resizeGL(int w, int h) override;
 	void paintGL() override;
 	void cleanupGL();
+	bool initializeNexusRenderer();
+	void renderNexusFrame(const QMatrix4x4 &projection,
+	                      const QVector3D &lightDirection,
+	                      const int *viewport,
+	                      const std::vector<QMatrix4x4> &modelViews);
 
 	void closeEvent ( QCloseEvent * event );
 	void wheelEvent(QWheelEvent *e);
@@ -98,6 +117,14 @@ private:
 	bool glReady = false;
 	bool glCleaned = false;
 	bool useGl4Renderer = false;
+	bool useNexusRenderer = false;
+	nx::NexusRenderer nexusRenderer;
+	nx::NexusTraversal nexusTraversal;
+	nx::Stats nexusStats;
+	nx::GLNexusPageRenderer nexusPageRenderer;
+	std::unique_ptr<nx::NexusCache> nexusCache;
+	std::unordered_map<const nx::Nexus3D *, nx::ModelCacheId> nexusModelIds;
+	uint64_t nexusGeneration = 0;
 };
 
 

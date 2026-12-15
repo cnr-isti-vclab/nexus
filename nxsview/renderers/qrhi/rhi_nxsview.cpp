@@ -19,7 +19,6 @@ it under the terms of the GNU General Public License (http://www.gnu.org/license
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPaintEvent>
-#include <QTimer>
 #include <QWheelEvent>
 #include <QVector3D>
 
@@ -49,17 +48,10 @@ RhiNxsview::RhiNxsview(QWidget *parent):
 		QStringLiteral("QLabel { color: white; background-color: rgba(0, 0, 0, 160); padding: 4px; }"));
 	infoLabel->hide();
 
-	auto *timer = new QTimer(this);
-	timer->start(50);
-	QObject::connect(timer, &QTimer::timeout, this, &RhiNxsview::checkForUpdate);
 }
 
 RhiNxsview::~RhiNxsview() {
 	renderer.releaseResources();
-}
-
-void RhiNxsview::checkForUpdate() {
-	Nxsview::checkForUpdate();
 }
 
 void RhiNxsview::getSnapshot() {
@@ -92,7 +84,7 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 	const QSize outputSize = colorTexture()->pixelSize();
 	trackball.pixel_size = trackball_light.pixel_size = 2.0f / height();
 
-	const float fovRadians = fov * static_cast<float>(M_PI) / 360.0f;
+	const float fovRadians = renderSettings.fov * static_cast<float>(M_PI) / 360.0f;
 	const float objectDistance = 1.0f / std::tan(fovRadians);
 	QMatrix4x4 cameraView;
 	cameraView.lookAt(QVector3D(0, 0, objectDistance), QVector3D(0, 0, 0),
@@ -108,7 +100,7 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 	float znear = 1e20f;
 	float zfar = 0;
 	QMatrix4x4 projection;
-	projection.perspective(fov, outputSize.width() / static_cast<float>(outputSize.height()),
+	projection.perspective(renderSettings.fov, outputSize.width() / static_cast<float>(outputSize.height()),
 	                       0.1f, 1000.0f);
 	const int viewport[4] = {0, 0, outputSize.width(), outputSize.height()};
 	for(const Scene::Node &node : scene.nodes) {
@@ -126,8 +118,9 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 		znear = zfar / 1000.0f;
 
 	projection.setToIdentity();
-	projection.perspective(fov, outputSize.width() / static_cast<float>(outputSize.height()),
+	projection.perspective(renderSettings.fov, outputSize.width() / static_cast<float>(outputSize.height()),
 	                       znear, zfar);
+	renderer.setGpuCapacity(renderSettings.gpu_capacity_bytes);
 	if(!renderer.beginRhiFrame(cb, renderTarget(), outputSize)) {
 		cb->beginPass(renderTarget(), toQColor(colorBottom), {1.0f, 0});
 		cb->endPass();
@@ -139,10 +132,10 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 		const QMatrix4x4 modelView = cameraView * modelTransform;
 		renderer.setViewMatrices(projection, modelView, modelTransform,
 		                         rhi()->clipSpaceCorrMatrix(), viewport);
-		renderer.render(node.nexus, extracting);
+		renderer.render(node.nexus, renderSettings, renderSettings.extracting);
 	}
 	renderer.finishRhiFrame(toQColor(colorBottom));
-	if(extracting)
+	if(renderSettings.extracting)
 		renderer.endFrame();
 
 	if(hasToPick)
@@ -153,7 +146,7 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 
 void RhiNxsview::paintEvent(QPaintEvent *event) {
 	QRhiWidget::paintEvent(event);
-	if(!info) {
+	if(!renderSettings.info) {
 		infoLabel->hide();
 		return;
 	}

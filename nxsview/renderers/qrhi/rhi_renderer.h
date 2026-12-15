@@ -53,12 +53,13 @@ public:
 	                     const QMatrix4x4 &clipSpaceCorrection,
 	                     const int *viewport);
 	void setMeshColor(Rgba8 color) { color.a = 255; meshColor = color; }
-	void setGpuCapacity(uint64_t bytes) override;
+	void setGpuCapacity(uint64_t bytes);
 	void getView() override;
 
 protected:
 	void beginRender(const RenderOptions &options) override;
-	void renderSelected(GLNexus *nexus, const RenderOptions &options) override;
+	void renderSelected(GLNexus *nexus, const RenderOptions &options,
+	                    const RenderSettings &settings) override;
 	void endRender(const RenderOptions &options) override;
 
 private:

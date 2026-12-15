@@ -26,11 +26,7 @@ Nxsview is a demo progam for nexus models visualization. It exposes the paramete
 
 **-b**: backface culling
 
-**-o**: occlusion culling
-
 **-S**: do not use another thread for textures
-
-**-f FPS**: target frames per second
 
 **-i N**: number of instances
 

@@ -67,22 +67,23 @@ int main(int argc, char *argv[]) {
 	addValue("fov", "v", "field of view in degrees", "30");
 	addValue("height", "H", "height of the window", "600");
 	addValue("width", "w", "width of the window", "800");
-	addValue("fps", "f", "target frames per second", "0");
 	addValue("instances", "i", "number of instances", "1");
 	addValue("prefetch", "p", "amount of node prefetching in prioritizer", "100");
-	addValue("renderer", "r", "renderer backend (opengl, gl4 local files, or qrhi)", "opengl");
+	addValue("renderer", "r", "renderer backend (opengl, gl4, qrhi, or nexus)", "opengl");
 	opt.addOption(QCommandLineOption({"S", "dontshare"}, "do not use another thread for textures"));
 	opt.addOption(QCommandLineOption({"a", "autopositioning"}, "distribute models in a grid"));
 	opt.process(app);
 
 	const QString rendererName = opt.value("renderer").toLower();
-	if(rendererName != "opengl" && rendererName != "gl4" && rendererName != "qrhi") {
+	if(rendererName != "opengl" && rendererName != "gl4" &&
+	   rendererName != "nexus" && rendererName != "qrhi") {
 		std::cerr << "Unknown renderer: " << qPrintable(rendererName)
-		          << " (choose opengl, gl4, or qrhi)\n";
+		          << " (choose opengl, gl4, nexus, or qrhi)\n";
 		return -1;
 	}
 	const bool useQrhi = rendererName == "qrhi";
 	const bool useGl4 = rendererName == "gl4";
+	const bool useNexus = rendererName == "nexus";
 
 	const double draw = opt.value("draw").toDouble();
 	const double targetError = opt.value("error").toDouble();
@@ -92,7 +93,6 @@ int main(int argc, char *argv[]) {
 	const int fov = opt.value("fov").toInt();
 	const int width = opt.value("width").toInt();
 	const int height = opt.value("height").toInt();
-	const double fps = opt.value("fps").toDouble();
 	const int instances = opt.value("instances").toInt();
 
 	QStringList inputs = opt.positionalArguments();
@@ -121,12 +121,13 @@ int main(int argc, char *argv[]) {
 		glView = glWindow->ui.area;
 		view = glView;
 		glView->setUseGl4Renderer(useGl4);
+		glView->setUseNexusRenderer(useNexus);
 		if(opt.isSet("dontshare"))
 			glView->share = false;
 	}
 
 	view->scene.autopositioning = opt.isSet("autopositioning");
-	view->scene.load(inputs, instances, useGl4);
+	view->scene.load(inputs, instances, useGl4 || useNexus, useNexus);
 	window->setGeometry(100, 100, width, height);
 
 	if(targetError < 0) {
@@ -152,7 +153,7 @@ int main(int argc, char *argv[]) {
 
 	nx::Controller &controller = view->scene.controller;
 	controller.setOpenGLBackend(!useQrhi);
-	if(!useGl4)
+	if(!useGl4 && !useNexus)
 		controller.start();
 
 	view->setPrimitives(draw);
@@ -160,7 +161,6 @@ int main(int argc, char *argv[]) {
 	view->setRam(ramCapacity);
 	view->setGpu(gpuCapacity);
 	view->setFov(fov);
-	view->setFps(static_cast<float>(fps));
 
 	if(glView) {
 		auto &ui = static_cast<QMyWindow *>(window.get())->ui;

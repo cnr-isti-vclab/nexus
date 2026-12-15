@@ -23,8 +23,28 @@ Scene::~Scene() {
 		delete model;
 }
 
-bool Scene::load(QStringList inputs, int instances, bool loadWithoutController) {
+bool Scene::load(QStringList inputs, int instances, bool loadWithoutController,
+                 bool loadNexusModels) {
 	for(int i = 0; i < inputs.size(); i++) {
+		if(loadNexusModels) {
+			auto model = std::make_shared<nx::Nexus3D>();
+			try {
+				if(!model->open(inputs[i].toLatin1())) {
+					std::cerr << "Could not load file: " << qPrintable(inputs[i]) << std::endl;
+					return false;
+				}
+			} catch(const char *error) {
+				std::cerr << "Could not load file: " << qPrintable(inputs[i])
+				          << ": " << error << std::endl;
+				return false;
+			} catch(const std::exception &error) {
+				std::cerr << "Could not load file: " << qPrintable(inputs[i])
+				          << ": " << error.what() << std::endl;
+				return false;
+			}
+			nexusModels.push_back(std::move(model));
+			continue;
+		}
 
 		nx::GLNexus *nexus = new nx::GLNexus(loadWithoutController ? nullptr : &controller);
 
@@ -44,15 +64,17 @@ bool Scene::load(QStringList inputs, int instances, bool loadWithoutController) 
 	}
 
 	//build scene
-	int n_nexus = models.size();
+	const int n_nexus = static_cast<int>(
+		loadNexusModels ? nexusModels.size() : models.size());
 	int n_nodes = instances;
-	if(n_nodes < (int)models.size()) n_nodes = models.size();
+	if(n_nodes < n_nexus) n_nodes = n_nexus;
 	//int side = (int)sqrt(n_nodes);
 
 
 	for(int i = 0; i < n_nodes; i++) {
-		nx::GLNexus *nexus = models[i%n_nexus];
-		Scene::Node node(nexus);
+		Scene::Node node = loadNexusModels
+			? Scene::Node(nexusModels[i % n_nexus])
+			: Scene::Node(models[i % n_nexus]);
 		nodes.push_back(node);
 	}
 	return true;
@@ -67,8 +89,8 @@ void Scene::update() {
 			Scene::Node &node = nodes[i];
 			if(node.inited) continue;
 
-			nx::GLNexus *nexus = node.nexus;
-			if(nexus->isReady()) {
+			nx::NexusData *nexus = node.data();
+			if(nexus && nexus->loaded) {
 				const int y  = i/side;
 				const int x  = i - (y*side);
 
@@ -86,8 +108,8 @@ void Scene::update() {
 	} else {
 		nx::Sphere sphere;
 		for(unsigned int i = 0; i < nodes.size(); i++) {
-			nx::GLNexus *nexus = nodes[i].nexus;
-			if(nexus->isReady()) {
+			nx::NexusData *nexus = nodes[i].data();
+			if(nexus && nexus->loaded) {
 				const auto &bs = nexus->boundingSphere();
 				sphere.add({{bs.Center()[0], bs.Center()[1], bs.Center()[2]}, bs.Radius()});
 			}

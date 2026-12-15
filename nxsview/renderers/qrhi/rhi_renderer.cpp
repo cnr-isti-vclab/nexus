@@ -164,6 +164,8 @@ std::size_t RhiRenderer::TextureKeyHash::operator()(const TextureKey &key) const
 }
 
 void RhiRenderer::setGpuCapacity(uint64_t bytes) {
+	if(gpuCapacity == bytes)
+		return;
 	gpuCapacity = bytes;
 	geometry.clear();
 	textures.clear();
@@ -698,7 +700,8 @@ void RhiRenderer::appendDraw(GLNexus *nexus, uint32_t nodeIndex, const GeometryE
 	});
 }
 
-void RhiRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
+void RhiRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options,
+                                 const RenderSettings &settings) {
 	for(uint32_t i = 0; i <= last_node; ++i) {
 		if(!selected[i])
 			continue;
@@ -709,13 +712,9 @@ void RhiRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 
 		++stats.node_rendered;
 		const Sphere sphere = node.tightSphere();
-		if(frustum_culling && metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
+		if(settings.frustum_culling &&
+		   metric.frustum.isOutside(sphere.Center(), sphere.Radius())) {
 			++stats.frustum_culled;
-			continue;
-		}
-		if(nexus->header.version != 5 && cone_culling &&
-		   node.cone.Backface(sphere, metric.frustum.viewPoint())) {
-			++stats.cone_culled;
 			continue;
 		}
 
@@ -743,7 +742,7 @@ void RhiRenderer::renderSelected(GLNexus *nexus, const RenderOptions &options) {
 			}
 			if(end > offset) {
 				QColor patchColor = toQColor(meshColor);
-				if(mode & PATCHES) {
+				if(settings.mode & RenderSettings::PATCHES) {
 					patchColor = QColor(((i % 16) * 135) % 127 + 127,
 					                    ((i % 7) * 57) % 127 + 127,
 					                    ((i % 11) * 171) % 63 + 63);

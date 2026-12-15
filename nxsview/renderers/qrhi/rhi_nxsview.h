@@ -11,7 +11,6 @@ it under the terms of the GNU General Public License (http://www.gnu.org/license
 #define NX_RHI_NXSVIEW_H
 
 #include <QColor>
-#include <QTimer>
 #include <QWidget>
 #include <QtWidgets/qrhiwidget.h>
 
@@ -35,7 +34,6 @@ public:
 	nx::RhiRenderer renderer;
 
 public slots:
-	void checkForUpdate();
 	void getSnapshot();
 
 	void lightTrackball(bool on) { Nxsview::lightTrackball(on); }
@@ -62,7 +60,6 @@ protected:
 	void releaseResources() override;
 	void paintEvent(QPaintEvent *event) override;
 	void requestUpdate() override { update(); }
-	nx::Renderer &getRenderer() override { return renderer; }
 
 	void wheelEvent(QWheelEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;

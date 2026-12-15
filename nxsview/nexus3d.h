@@ -23,9 +23,9 @@ public:
 
 	void initIndex() override;
 	void flush() override;
-
 	bool isReady() const { return loaded; }
 	void resetErrors();
+	void resetCacheState();
 	void setError(uint32_t node, float priority);
 	float nodeError(uint32_t node) const;
 
