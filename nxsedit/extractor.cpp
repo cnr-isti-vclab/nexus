@@ -19,7 +19,9 @@ for more details.
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QImage>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -50,6 +52,42 @@ void ensureDeepzoomFolder(const QString &folder) {
 		return;
 	if(!dir.mkpath(folder))
 		throw QString("could not create deepzoom folder %1").arg(folder);
+}
+
+void writeExact(QFile &file, const char *data, quint64 size) {
+	if(file.write(data, static_cast<qint64>(size)) != static_cast<qint64>(size))
+		throw QString("could not write file %1").arg(file.fileName());
+}
+
+void padFile(QFile &file) {
+	const quint64 size = static_cast<quint64>(file.pos());
+	const quint64 padding = (NEXUS_PADDING - size % NEXUS_PADDING) % NEXUS_PADDING;
+	if(!padding)
+		return;
+	const char zeros[NEXUS_PADDING] = {};
+	writeExact(file, zeros, padding);
+}
+
+quint32 nexusOffset(quint64 byteOffset) {
+	const quint64 offset = byteOffset / NEXUS_PADDING;
+	return static_cast<quint32>(offset);
+}
+
+quint64 saveNxs5DeepzoomTexture(const QString &path, const TextureData &texture) {
+	const int width = static_cast<int>(texture.width);
+	const int height = static_cast<int>(texture.height);
+	QImage bottomUp(reinterpret_cast<const uchar *>(texture.memory), width, height,
+					width * 4, QImage::Format_RGBA8888);
+	const QImage image = bottomUp.mirrored(false, true);
+	QFile file(path);
+	if(!file.open(QIODevice::WriteOnly | QFile::Truncate))
+		throw QString("could not open texture file %1 for writing").arg(path);
+	if(!image.save(&file, "JPEG", 95))
+		throw QString("could not encode texture file %1").arg(path);
+	padFile(file);
+	const quint64 size = static_cast<quint64>(file.size());
+	file.close();
+	return size;
 }
 }
 
@@ -128,6 +166,7 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 		throw QString("could not open file " + output + " for writing");
 
 	const bool saveAsDeepzoom = signature.isDeepzoom();
+	const bool nxs5DeepzoomOutput = nexus->header.version == 5 && saveAsDeepzoom;
 	QString deepzoomFolder;
 	if(saveAsDeepzoom) {
 		deepzoomFolder = deepzoomFolderFromOutput(output);
@@ -161,6 +200,10 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 	
 	for(uint i = 0; i < n_nodes-1; i++) {
 		if(!selected[i]) continue;
+		if(nexus->header.version == 5 &&
+		   (nexus->nodeVertexCount(i) > std::numeric_limits<uint16_t>::max() ||
+			nexus->nodeFaceCount(i) > std::numeric_limits<uint16_t>::max()))
+			throw QString("NXS5 macronode %1 exceeds the 16-bit Nexus node limits").arg(i);
 		nx::Node node = nexus->nodes[i];
 		if(transform) {
 			nx::Vector3f &center = node.sphere.Center();
@@ -196,12 +239,20 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 	}
 	
 	cout << "Textures: " << nexus->header.n_textures << endl;
-	textures.resize(nexus->header.n_textures);
+	uint32_t output_texture_count = nexus->header.n_textures;
+	if(nxs5DeepzoomOutput && output_texture_count) {
+		++output_texture_count;
+	}
+	textures.resize(output_texture_count);
 	
 	header.n_nodes = nodes.size();
 	header.n_patches = patches.size();
 	header.n_textures = textures.size();
 	
+	quint64 deepzoom_node_offset = 0;
+	quint64 deepzoom_texture_offset = 0;
+	std::vector<quint64> deepzoom_texture_sizes(nexus->header.n_textures, 0);
+	std::vector<bool> deepzoom_texture_written(nexus->header.n_textures, false);
 	
 	const quint64 header_size = nx::Header::serializedSize();
 	quint64 size = header_size +
@@ -228,13 +279,18 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 		int n = node_remap[i];
 		if(n == -1) continue;
 		nx::Node &node = nodes[n];
-		node.offset = file.pos()/NEXUS_PADDING;
+		node.offset = saveAsDeepzoom ? nexusOffset(deepzoom_node_offset)
+									 : file.pos()/NEXUS_PADDING;
 		
 		nexus->loadRam(i);
 		
 		NodeData &data = nexus->nodedata[i];
 		char *memory = data.memory;
-		const quint64 data_size = nexus->nodes[i].getSize();
+		const quint64 vertex_size =
+			static_cast<quint64>(nexus->nodeVertexCount(i)) * signature.vertex.vertexSize();
+		const quint64 face_size =
+			static_cast<quint64>(nexus->nodeFaceCount(i)) * signature.face.size();
+		const quint64 data_size = vertex_size + face_size;
 		std::unique_ptr<char[]> transformed_memory;
 		if(transform) {
 			transformed_memory = std::make_unique<char[]>(data_size);
@@ -256,6 +312,7 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 				if(!nodeFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
 					throw QString("could not open node file %1 for writing").arg(nodeFile.fileName());
 				compress(nodeFile, signature, node, nexus->nodedata[i], memory, &*patches.begin());
+				deepzoom_node_offset += static_cast<quint64>(nodeFile.size());
 				nodeFile.close();
 			} else {
 				compress(file, signature, node, nexus->nodedata[i], memory, &*patches.begin());
@@ -280,29 +337,59 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 				QFile nodeFile(deepzoomFilePath(deepzoomFolder, n, QStringLiteral("nxn")));
 				if(!nodeFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
 					throw QString("could not open node file %1 for writing").arg(nodeFile.fileName());
-				nodeFile.write(legacy_memory.data(), legacy_memory.size());
+				writeExact(nodeFile, legacy_memory.data(), legacy_memory.size());
+				padFile(nodeFile);
+				deepzoom_node_offset += static_cast<quint64>(nodeFile.size());
 				nodeFile.close();
 			} else {
-				file.write(legacy_memory.data(), legacy_memory.size());
+				writeExact(file, legacy_memory.data(), legacy_memory.size());
+				padFile(file);
 			}
 		} else {
 			if(saveAsDeepzoom) {
 				QFile nodeFile(deepzoomFilePath(deepzoomFolder, n, QStringLiteral("nxn")));
 				if(!nodeFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
 					throw QString("could not open node file %1 for writing").arg(nodeFile.fileName());
-				nodeFile.write(memory, data_size);
+				writeExact(nodeFile, memory, data_size);
+				padFile(nodeFile);
+				deepzoom_node_offset += static_cast<quint64>(nodeFile.size());
 				nodeFile.close();
 			} else {
-				file.write(memory, data_size);
+				writeExact(file, memory, data_size);
+				padFile(file);
+			}
+		}
+		if(nxs5DeepzoomOutput) {
+			const nx::Node &source_node = nexus->nodes[i];
+			for(uint32_t p = source_node.first_patch; p < source_node.last_patch(); ++p) {
+				const uint32_t texture_index = nexus->patches[p].texture;
+				if(texture_index == 0xffffffff)
+					continue;
+				if(texture_index >= deepzoom_texture_sizes.size())
+					throw std::runtime_error("NXS5 patch references an invalid texture");
+				if(deepzoom_texture_written[texture_index])
+					continue;
+				deepzoom_texture_sizes[texture_index] = saveNxs5DeepzoomTexture(
+					deepzoomFilePath(deepzoomFolder, texture_index, QStringLiteral("jpg")),
+					nexus->texturedata[texture_index]);
+				deepzoom_texture_written[texture_index] = true;
 			}
 		}
 		nexus->dropRam(i);
 	}
-	nodes.back().offset = file.pos()/NEXUS_PADDING;
+	nodes.back().offset = saveAsDeepzoom ? nexusOffset(deepzoom_node_offset)
+										 : file.pos()/NEXUS_PADDING;
 	
 	//save textures
 	if(textures.size()) {
 		for(uint32_t i = 0; i < textures.size()-1; i++) {
+			if(nxs5DeepzoomOutput) {
+				textures[i] = nexus->textures[i];
+				textures[i].offset = nexusOffset(deepzoom_texture_offset);
+				deepzoom_texture_offset += deepzoom_texture_sizes[i];
+				continue;
+			}
+
 			Texture &in = nexus->textures[i];
 			Texture &out = textures[i] = in;
 			
@@ -315,15 +402,20 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 				memory = (char *)nexus->file->map(start, size);
 			}
 			
-			out.offset = file.pos()/NEXUS_PADDING;
+			if(saveAsDeepzoom)
+				out.offset = nexusOffset(deepzoom_texture_offset);
 			if(saveAsDeepzoom) {
 				QFile texFile(deepzoomFilePath(deepzoomFolder, i, QStringLiteral("jpg")));
 				if(!texFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
 					throw QString("could not open texture file %1 for writing").arg(texFile.fileName());
-				texFile.write(memory, size);
+				writeExact(texFile, memory, size);
+				padFile(texFile);
+				deepzoom_texture_offset += static_cast<quint64>(texFile.size());
 				texFile.close();
 			} else {
-				file.write(memory, size);
+				out.offset = file.pos()/NEXUS_PADDING;
+				writeExact(file, memory, size);
+				padFile(file);
 			}
 
 			if(nexus->header.signature.isDeepzoom()) {
@@ -332,7 +424,8 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 				nexus->file->unmap(memory);
 			}
 		}
-		textures.back().offset = file.pos()/NEXUS_PADDING;
+		textures.back().offset = saveAsDeepzoom ? nexusOffset(deepzoom_texture_offset)
+												 : file.pos()/NEXUS_PADDING;
 	}
 	
 	file.seek(header_size);
@@ -345,7 +438,7 @@ void Extractor::save(QString output, nx::Signature &signature, bool legacy) {
 
 nx::Traversal::Action Extractor::expand(nx::Traversal::HeapNode h) {
 	nx::Node &node = nexus->nodes[h.node];
-	current_size += node.getEndOffset() - node.getBeginOffset();
+	current_size += nexus->size(h.node);
 	current_triangles += node.nface;
 	
 	cout << "Max size: " << max_size << " Current size: " << current_size << endl;

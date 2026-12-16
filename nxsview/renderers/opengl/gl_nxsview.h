@@ -26,7 +26,6 @@ for more details.
 #include <QOpenGLWidget>
 #include <QDebug>
 
-#include "gl4_renderer.h"
 #include "gl_renderer.h"
 #include "gl_nexus_page_renderer.h"
 #include "../../nexus_renderer.h"
@@ -36,56 +35,22 @@ for more details.
 #include <memory>
 #include <unordered_map>
 
-class GLNxsview : public QOpenGLWidget, public Nxsview {
+class GLNxsview : public QOpenGLWidget {
 	Q_OBJECT
 
 public:
 	bool share; //if true shares context with nexus at initialization
 	nx::GLRenderer renderer;
-	nx::GL4Renderer gl4Renderer;
 
-	void setUseGl4Renderer(bool use) {
-		useGl4Renderer = use;
-		if(use)
-			useNexusRenderer = false;
-	}
-	bool usesGl4Renderer() const { return useGl4Renderer; }
-	void setUseNexusRenderer(bool use) {
-		useNexusRenderer = use;
-		if(use)
-			useGl4Renderer = false;
-	}
 	bool usesNexusRenderer() const { return useNexusRenderer; }
 
-	GLNxsview(QWidget *parent = 0, bool share = true);
+	GLNxsview(Nxsview &view, Nxsview::Backend backend, bool share,
+	          QWidget *parent = nullptr);
 	~GLNxsview();
-
-public slots:
 
 	void getSnapshot();
 
-	// Nxsview is not a QObject, so moc needs these forwarders for the .ui connections.
-	void lightTrackball(bool on) { Nxsview::lightTrackball(on); }
-	void setTriangles(bool on) { Nxsview::setTriangles(on); }
-	void setNormals(bool on) { Nxsview::setNormals(on); }
-	void setColors(bool on) { Nxsview::setColors(on); }
-	void setPatches(bool on) { Nxsview::setPatches(on); }
-	void setExtraction(bool on) { Nxsview::setExtraction(on); }
-	void setFov(int f) { Nxsview::setFov(f); }
-	void setInfo(bool on) { Nxsview::setInfo(on); }
-	void setPrimitives(double e) { Nxsview::setPrimitives(e); }
-	void setError(double e) { Nxsview::setError(e); }
-	void setGpu(double e) { Nxsview::setGpu(e); }
-	void setRam(double d) { Nxsview::setRam(d); }
-	void setColor() { Nxsview::setColor(this); }
-	void setColorTop() { Nxsview::setColorTop(this); }
-	void setColorBottom() { Nxsview::setColorBottom(this); }
-	void zoomIn() { Nxsview::zoomIn(); }
-	void zoomOut() { Nxsview::zoomOut(); }
-
-
 protected:
-	void requestUpdate() override { update(); }
 	void initializeGL() override;
 	void resizeGL(int w, int h) override;
 	void paintGL() override;
@@ -96,19 +61,12 @@ protected:
 	                      const int *viewport,
 	                      const std::vector<QMatrix4x4> &modelViews);
 
-	void closeEvent ( QCloseEvent * event );
-	void wheelEvent(QWheelEvent *e);
-	void mouseMoveEvent(QMouseEvent *e);
-	void mousePressEvent(QMouseEvent *e);
-	void mouseReleaseEvent(QMouseEvent *e);
-	void mouseDoubleClickEvent(QMouseEvent* e);
-	void keyReleaseEvent(QKeyEvent* e);
-	void keyPressEvent(QKeyEvent* e);
 	nx::Renderer &activeRenderer() {
-		return useGl4Renderer ? static_cast<nx::Renderer &>(gl4Renderer) : renderer;
+		return renderer;
 	}
 
 private:
+	Nxsview &view;
 	QOpenGLShaderProgram backgroundProgram;
 	QOpenGLShaderProgram lineProgram;
 	unsigned int backgroundVertexArray = 0;
@@ -116,7 +74,6 @@ private:
 	unsigned int lineBuffer = 0;
 	bool glReady = false;
 	bool glCleaned = false;
-	bool useGl4Renderer = false;
 	bool useNexusRenderer = false;
 	nx::NexusRenderer nexusRenderer;
 	nx::NexusTraversal nexusTraversal;

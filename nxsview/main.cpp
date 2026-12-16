@@ -1,43 +1,11 @@
 #include <iostream>
-#include <memory>
-
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFileDialog>
 #include <QSurfaceFormat>
-#include <QWidget>
 
 #include "nxsview.h"
-#include "renderers/opengl/gl_nxsview.h"
-#include "renderers/qrhi/rhi_nxsview.h"
-#include "renderers/qrhi/qrhi_window.h"
-#include "ui_nxsview.h"
-
-class QMyWindow : public QWidget {
-public:
-	explicit QMyWindow(QWidget *parent): QWidget(parent) {
-		ui.setupUi(this);
-		connect(ui.light, SIGNAL(clicked(bool)), ui.area, SLOT(lightTrackball(bool)));
-		connect(ui.snapshot, SIGNAL(clicked()), ui.area, SLOT(getSnapshot()));
-		connect(ui.triangles, SIGNAL(toggled(bool)), ui.area, SLOT(setTriangles(bool)));
-		connect(ui.normals, SIGNAL(toggled(bool)), ui.area, SLOT(setNormals(bool)));
-		connect(ui.colors, SIGNAL(toggled(bool)), ui.area, SLOT(setColors(bool)));
-		connect(ui.patches, SIGNAL(toggled(bool)), ui.area, SLOT(setPatches(bool)));
-		connect(ui.fov, SIGNAL(valueChanged(int)), ui.area, SLOT(setFov(int)));
-		connect(ui.info, SIGNAL(clicked(bool)), ui.area, SLOT(setInfo(bool)));
-		connect(ui.extract, SIGNAL(toggled(bool)), ui.area, SLOT(setExtraction(bool)));
-		connect(ui.mtri, SIGNAL(valueChanged(double)), ui.area, SLOT(setPrimitives(double)));
-		connect(ui.error, SIGNAL(valueChanged(double)), ui.area, SLOT(setError(double)));
-		connect(ui.gpu, SIGNAL(valueChanged(double)), ui.area, SLOT(setGpu(double)));
-		connect(ui.ram, SIGNAL(valueChanged(double)), ui.area, SLOT(setRam(double)));
-		connect(ui.top, SIGNAL(clicked()), ui.area, SLOT(setColorTop()));
-		connect(ui.bottom, SIGNAL(clicked()), ui.area, SLOT(setColorBottom()));
-		connect(ui.color, SIGNAL(clicked()), ui.area, SLOT(setColor()));
-	}
-
-	Ui::Form ui;
-};
 
 int main(int argc, char *argv[]) {
 	QSurfaceFormat openGLFormat;
@@ -69,20 +37,19 @@ int main(int argc, char *argv[]) {
 	addValue("width", "w", "width of the window", "800");
 	addValue("instances", "i", "number of instances", "1");
 	addValue("prefetch", "p", "amount of node prefetching in prioritizer", "100");
-	addValue("renderer", "r", "renderer backend (opengl, gl4, qrhi, or nexus)", "opengl");
+	addValue("renderer", "r", "renderer backend (opengl, qrhi, or nexus)", "opengl");
 	opt.addOption(QCommandLineOption({"S", "dontshare"}, "do not use another thread for textures"));
 	opt.addOption(QCommandLineOption({"a", "autopositioning"}, "distribute models in a grid"));
 	opt.process(app);
 
 	const QString rendererName = opt.value("renderer").toLower();
-	if(rendererName != "opengl" && rendererName != "gl4" &&
-	   rendererName != "nexus" && rendererName != "qrhi") {
+	if(rendererName != "opengl" && rendererName != "nexus" &&
+	   rendererName != "qrhi") {
 		std::cerr << "Unknown renderer: " << qPrintable(rendererName)
-		          << " (choose opengl, gl4, nexus, or qrhi)\n";
+		          << " (choose opengl, nexus, or qrhi)\n";
 		return -1;
 	}
 	const bool useQrhi = rendererName == "qrhi";
-	const bool useGl4 = rendererName == "gl4";
 	const bool useNexus = rendererName == "nexus";
 
 	const double draw = opt.value("draw").toDouble();
@@ -107,28 +74,13 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
-	std::unique_ptr<QWidget> window;
-	Nxsview *view = nullptr;
-	GLNxsview *glView = nullptr;
-	QrhiWindow *qrhiWindow = nullptr;
-	if(useQrhi) {
-		qrhiWindow = new QrhiWindow;
-		window.reset(qrhiWindow);
-		view = qrhiWindow->area;
-	} else {
-		auto *glWindow = new QMyWindow(nullptr);
-		window.reset(glWindow);
-		glView = glWindow->ui.area;
-		view = glView;
-		glView->setUseGl4Renderer(useGl4);
-		glView->setUseNexusRenderer(useNexus);
-		if(opt.isSet("dontshare"))
-			glView->share = false;
-	}
-
-	view->scene.autopositioning = opt.isSet("autopositioning");
-	view->scene.load(inputs, instances, useGl4 || useNexus, useNexus);
-	window->setGeometry(100, 100, width, height);
+	const Nxsview::Backend backend = useQrhi ? Nxsview::Backend::QRhi
+		: useNexus ? Nxsview::Backend::Nexus
+		: Nxsview::Backend::OpenGL;
+	Nxsview window(backend, !opt.isSet("dontshare"));
+	window.scene.autopositioning = opt.isSet("autopositioning");
+	window.scene.load(inputs, instances, useNexus, useNexus);
+	window.setGeometry(100, 100, width, height);
 
 	if(targetError < 0) {
 		std::cerr << "Invalid error: " << targetError << '\n';
@@ -151,33 +103,18 @@ int main(int argc, char *argv[]) {
 		return -1;
 	}
 
-	nx::Controller &controller = view->scene.controller;
+	nx::Controller &controller = window.scene.controller;
 	controller.setOpenGLBackend(!useQrhi);
-	if(!useGl4 && !useNexus)
+	if(!useNexus)
 		controller.start();
 
-	view->setPrimitives(draw);
-	view->setError(targetError);
-	view->setRam(ramCapacity);
-	view->setGpu(gpuCapacity);
-	view->setFov(fov);
+	window.setPrimitives(draw);
+	window.setError(targetError);
+	window.setRam(ramCapacity);
+	window.setGpu(gpuCapacity);
+	window.setFov(fov);
 
-	if(glView) {
-		auto &ui = static_cast<QMyWindow *>(window.get())->ui;
-		ui.mtri->setValue(draw);
-		ui.error->setValue(targetError);
-		ui.ram->setValue(ramCapacity);
-		ui.gpu->setValue(gpuCapacity);
-		ui.fov->setValue(fov);
-	} else {
-		qrhiWindow->mtri->setValue(draw);
-		qrhiWindow->error->setValue(targetError);
-		qrhiWindow->ram->setValue(ramCapacity);
-		qrhiWindow->gpu->setValue(gpuCapacity);
-		qrhiWindow->fov->setValue(fov);
-	}
-
-	window->show();
+	window.show();
 	try {
 		app.exec();
 	} catch(const QString &error) {

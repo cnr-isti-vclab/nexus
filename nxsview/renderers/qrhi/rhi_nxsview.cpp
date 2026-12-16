@@ -36,11 +36,10 @@ QMatrix4x4 matrixFromColumnMajor(const float *matrix) {
 }
 } // namespace
 
-RhiNxsview::RhiNxsview(QWidget *parent):
-	QRhiWidget(parent), Nxsview() {
-	renderer.setMeshColor(color);
+RhiNxsview::RhiNxsview(Nxsview &view, QWidget *parent):
+	QRhiWidget(parent), view(view) {
+	renderer.setMeshColor(view.color);
 	setAutoFillBackground(false);
-	setFocusPolicy(Qt::StrongFocus);
 	setMouseTracking(true);
 	infoLabel = new QLabel(this);
 	infoLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -63,11 +62,6 @@ void RhiNxsview::getSnapshot() {
 	image.save(file, "PNG");
 }
 
-void RhiNxsview::setColor() {
-	Nxsview::setColor(this);
-	renderer.setMeshColor(color);
-}
-
 void RhiNxsview::initialize(QRhiCommandBuffer *cb) {
 	rendererReady = renderer.initialize(rhi(), cb, renderTarget());
 }
@@ -78,8 +72,16 @@ void RhiNxsview::releaseResources() {
 }
 
 void RhiNxsview::render(QRhiCommandBuffer *cb) {
+	Scene &scene = view.scene;
+	const nx::RenderSettings &renderSettings = view.renderSettings;
+	Trackball &trackball = view.trackball;
+	Trackball &trackball_light = view.trackball_light;
+	const nx::Rgba8 &colorBottom = view.colorBottom;
+	bool &hasToPick = view.hasToPick;
+	const bool &playing = view.playing;
+
 	scene.update();
-	advanceViewpointAnimation();
+	view.advanceViewpointAnimation();
 
 	const QSize outputSize = colorTexture()->pixelSize();
 	trackball.pixel_size = trackball_light.pixel_size = 2.0f / height();
@@ -146,7 +148,7 @@ void RhiNxsview::render(QRhiCommandBuffer *cb) {
 
 void RhiNxsview::paintEvent(QPaintEvent *event) {
 	QRhiWidget::paintEvent(event);
-	if(!renderSettings.info) {
+	if(!view.renderSettings.info) {
 		infoLabel->hide();
 		return;
 	}
@@ -157,11 +159,11 @@ void RhiNxsview::paintEvent(QPaintEvent *event) {
 	text << QString("Err: %1").arg(stats.instance_error, 0, 'f', 2);
 	text << QString("Drawing: %1 M tri").arg(stats.rendered / static_cast<float>(1 << 20), 0, 'f', 2);
 	text << QString("Gpu cache: %1 / %2 Mb")
-	            .arg(scene.controller.caches[1]->size() / (1 << 20))
-	            .arg(scene.controller.caches[1]->capacity() / (1 << 20));
+	            .arg(view.scene.controller.caches[1]->size() / (1 << 20))
+	            .arg(view.scene.controller.caches[1]->capacity() / (1 << 20));
 	text << QString("Ram cache: %1 / %2 Mb")
-	            .arg(scene.controller.caches[0]->size() / (1 << 20))
-	            .arg(scene.controller.caches[0]->capacity() / (1 << 20));
+	            .arg(view.scene.controller.caches[0]->size() / (1 << 20))
+	            .arg(view.scene.controller.caches[0]->capacity() / (1 << 20));
 	text << QString("Patch rendered: %1").arg(stats.patch_rendered);
 	text << QString("Node rendered: %1").arg(stats.node_rendered);
 	text << QString("Frustum culled: %1").arg(stats.frustum_culled);
@@ -170,36 +172,4 @@ void RhiNxsview::paintEvent(QPaintEvent *event) {
 	infoLabel->move(10, height() - infoLabel->height() - 10);
 	infoLabel->show();
 	infoLabel->raise();
-}
-
-void RhiNxsview::wheelEvent(QWheelEvent *event) {
-	handleWheelEvent(event, height());
-}
-
-void RhiNxsview::mouseMoveEvent(QMouseEvent *event) {
-	handleMouseMoveEvent(event, height());
-}
-
-void RhiNxsview::mousePressEvent(QMouseEvent *event) {
-	handleMousePressEvent(event, height());
-}
-
-void RhiNxsview::mouseReleaseEvent(QMouseEvent *event) {
-	handleMouseReleaseEvent(event, height());
-}
-
-void RhiNxsview::mouseDoubleClickEvent(QMouseEvent *event) {
-	handleMouseDoubleClickEvent(event, height());
-}
-
-void RhiNxsview::keyReleaseEvent(QKeyEvent *event) {
-	handleKeyReleaseEvent(event);
-}
-
-void RhiNxsview::keyPressEvent(QKeyEvent *event) {
-	handleKeyPressEvent(event);
-}
-
-void RhiNxsview::closeEvent(QCloseEvent *event) {
-	handleCloseEvent(event);
 }

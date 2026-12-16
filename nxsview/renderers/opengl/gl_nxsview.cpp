@@ -88,8 +88,10 @@ bool initializeProgram(QOpenGLShaderProgram &program, const char *vertex,
 
 } // namespace
 
-GLNxsview::GLNxsview(QWidget *parent, bool _share):
-	QOpenGLWidget(parent), Nxsview(), share(_share) {
+GLNxsview::GLNxsview(Nxsview &view, Nxsview::Backend backend, bool _share,
+                     QWidget *parent):
+	QOpenGLWidget(parent), share(_share), view(view),
+	useNexusRenderer(backend == Nxsview::Backend::Nexus) {
 	nexusStats.fps = 0.0f;
 	QSurfaceFormat format;
 	format.setRenderableType(QSurfaceFormat::OpenGL);
@@ -131,7 +133,7 @@ void GLNxsview::initializeGL() {
 
 	const bool rendererInitialized = useNexusRenderer
 		? initializeNexusRenderer()
-		: (useGl4Renderer ? gl4Renderer.initialize() : renderer.initialize());
+		: renderer.initialize();
 	if(!rendererInitialized ||
 	   !initializeProgram(backgroundProgram, backgroundVertexShader,
 	                      backgroundFragmentShader) ||
@@ -184,7 +186,7 @@ void GLNxsview::cleanupGL() {
 		if(nexusCache)
 			nexusCache->stop();
 		nexusPageRenderer.releaseResources();
-		for(const std::shared_ptr<nx::Nexus3D> &model : scene.nexusModels) {
+		for(const std::shared_ptr<nx::Nexus3D> &model : view.scene.nexusModels) {
 			try {
 				model->resetCacheState();
 			} catch(const std::exception &error) {
@@ -194,10 +196,9 @@ void GLNxsview::cleanupGL() {
 		}
 		nexusCache.reset();
 		nexusModelIds.clear();
-	} else if(useGl4Renderer)
-		gl4Renderer.releaseResources();
-	else
+	} else {
 		renderer.releaseResources();
+	}
 	backgroundProgram.removeAllShaders();
 	lineProgram.removeAllShaders();
 	if(lineBuffer)
@@ -216,8 +217,9 @@ bool GLNxsview::initializeNexusRenderer() {
 		return false;
 	try {
 		nexusCache = std::make_unique<nx::NexusCache>(
-			renderSettings.ram_capacity_bytes, renderSettings.gpu_capacity_bytes);
-		for(const std::shared_ptr<nx::Nexus3D> &model : scene.nexusModels) {
+			view.renderSettings.ram_capacity_bytes,
+			view.renderSettings.gpu_capacity_bytes);
+		for(const std::shared_ptr<nx::Nexus3D> &model : view.scene.nexusModels) {
 			const nx::ModelCacheId id = nexusCache->registerModel(model);
 			nexusModelIds.emplace(model.get(), id);
 		}
@@ -237,7 +239,7 @@ bool GLNxsview::initializeNexusRenderer() {
 void GLNxsview::resizeGL(int w, int h) {
 	currentGLFunctions()->glViewport(0, 0, w, h);
 	if(h > 0)
-		trackball.pixel_size = trackball_light.pixel_size = 2.0f / h;
+		view.trackball.pixel_size = view.trackball_light.pixel_size = 2.0f / h;
 }
 
 void GLNxsview::renderNexusFrame(
@@ -246,8 +248,8 @@ void GLNxsview::renderNexusFrame(
 	if(!nexusCache)
 		throw std::logic_error("Nexus cache is not initialized");
 
-	nexusCache->setRamCapacity(renderSettings.ram_capacity_bytes);
-	nexusCache->setGpuCapacity(renderSettings.gpu_capacity_bytes);
+	nexusCache->setRamCapacity(view.renderSettings.ram_capacity_bytes);
+	nexusCache->setGpuCapacity(view.renderSettings.gpu_capacity_bytes);
 	nexusPageRenderer.executeDeviceUpdates(*nexusCache);
 	for(const std::string &error : nexusCache->takeErrors())
 		qWarning() << "Nexus cache error:" << error.c_str();
@@ -267,8 +269,8 @@ void GLNxsview::renderNexusFrame(
 	nx::CacheFrameRequest request;
 	request.generation = ++nexusGeneration;
 	std::map<nx::ModelCacheId, std::map<uint32_t, float>> priorities;
-	for(std::size_t instance = 0; instance < scene.nodes.size(); ++instance) {
-		const Scene::Node &sceneNode = scene.nodes[instance];
+	for(std::size_t instance = 0; instance < view.scene.nodes.size(); ++instance) {
+		const Scene::Node &sceneNode = view.scene.nodes[instance];
 		if(!sceneNode.nexus3d)
 			continue;
 		auto id = nexusModelIds.find(sceneNode.nexus3d.get());
@@ -278,7 +280,7 @@ void GLNxsview::renderNexusFrame(
 		nexusTraversal.metric.getView(projection.constData(),
 		                              modelViews[instance].constData(), viewport);
 		nx::InstanceDemand demand = nexusTraversal.select(
-			*sceneNode.nexus3d, id->second, instance, renderSettings);
+			*sceneNode.nexus3d, id->second, instance, view.renderSettings);
 		if(!demand.render.nodes.empty())
 			request.render.push_back(std::move(demand.render));
 		for(const nx::NodePriority &priority : demand.load) {
@@ -300,10 +302,10 @@ void GLNxsview::renderNexusFrame(
 
 	std::shared_ptr<const nx::CacheSnapshot> snapshot = nexusCache->snapshot();
 	nx::RenderCommandList commands =
-		nexusRenderer.render(request, *snapshot, renderSettings);
+		nexusRenderer.render(request, *snapshot, view.renderSettings);
 	nexusCache->submit(std::move(request));
-	nexusPageRenderer.render(commands, *snapshot, renderSettings, modelViews,
-	                         projection, lightDirection, color, nexusStats);
+	nexusPageRenderer.render(commands, *snapshot, view.renderSettings, modelViews,
+	                         projection, lightDirection, view.color, nexusStats);
 }
 
 void GLNxsview::paintGL() {
@@ -313,8 +315,21 @@ void GLNxsview::paintGL() {
 		return;
 	}
 
+	Scene &scene = view.scene;
+	const nx::RenderSettings &renderSettings = view.renderSettings;
+	Trackball &trackball = view.trackball;
+	Trackball &trackball_light = view.trackball_light;
+	const nx::Rgba8 &colorTop = view.colorTop;
+	const nx::Rgba8 &colorBottom = view.colorBottom;
+	const nx::Rgba8 &color = view.color;
+	const bool default_trackball = view.default_trackball;
+	const bool &playing = view.playing;
+	bool &hasToPick = view.hasToPick;
+	int &pickX = view.pickX;
+	int &pickY = view.pickY;
+
 	scene.update();
-	advanceViewpointAnimation();
+	view.advanceViewpointAnimation();
 
 	GLint viewport[4]{};
 	gl->glGetIntegerv(GL_VIEWPORT, viewport);
@@ -361,22 +376,13 @@ void GLNxsview::paintGL() {
 
 	nx::Renderer *active = useNexusRenderer ? nullptr : &activeRenderer();
 	if(active) {
-		if(useGl4Renderer) {
-			gl4Renderer.setRamCapacity(renderSettings.ram_capacity_bytes);
-			gl4Renderer.setGpuCapacity(renderSettings.gpu_capacity_bytes);
-			gl4Renderer.setMeshColor(color);
-		} else {
-			renderer.setMeshColor(color);
-		}
+		renderer.setMeshColor(color);
 		active->startFrame();
 	}
 	auto setViewMatrices = [&](const QMatrix4x4 &viewProjection,
 	                           const QMatrix4x4 &modelView,
 	                           const QVector3D &light, const int *viewPort) {
-		if(useGl4Renderer)
-			gl4Renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
-		else
-			renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
+		renderer.setViewMatrices(viewProjection, modelView, light, viewPort);
 	};
 	std::vector<QMatrix4x4> modelViews;
 	modelViews.reserve(scene.nodes.size());
@@ -478,14 +484,7 @@ void GLNxsview::paintGL() {
 		text << QString("Fps: %1").arg(stats.fps, 0, 'f', 2);
 		text << QString("Err: %1").arg(stats.instance_error, 0, 'f', 2);
 		text << QString("Drawing: %1 M tri").arg(stats.rendered / static_cast<float>(1 << 20), 0, 'f', 2);
-		if(useGl4Renderer) {
-			text << QString("GPU resident: %1 / %2 Mb")
-			            .arg(gl4Renderer.gpuUsage() / (1 << 20))
-			            .arg(gl4Renderer.getGpuCapacity() / (1 << 20));
-			text << QString("RAM resident: %1 / %2 Mb")
-			            .arg(gl4Renderer.ramUsage() / (1 << 20))
-			            .arg(gl4Renderer.getRamCapacity() / (1 << 20));
-		} else if(useNexusRenderer && nexusCache) {
+		if(useNexusRenderer && nexusCache) {
 			text << QString("GPU resident: %1 / %2 Mb")
 			            .arg(nexusCache->gpuUsed() / (1 << 20))
 			            .arg(nexusCache->gpuCapacity() / (1 << 20));
@@ -510,36 +509,4 @@ void GLNxsview::paintGL() {
 	}
 	if(playing)
 		update();
-}
-
-void GLNxsview::wheelEvent(QWheelEvent *event) {
-	handleWheelEvent(event, height());
-}
-
-void GLNxsview::mouseMoveEvent(QMouseEvent *event) {
-	handleMouseMoveEvent(event, height());
-}
-
-void GLNxsview::mousePressEvent(QMouseEvent *event) {
-	handleMousePressEvent(event, height());
-}
-
-void GLNxsview::mouseReleaseEvent(QMouseEvent *event) {
-	handleMouseReleaseEvent(event, height());
-}
-
-void GLNxsview::mouseDoubleClickEvent(QMouseEvent *event) {
-	handleMouseDoubleClickEvent(event, height());
-}
-
-void GLNxsview::keyReleaseEvent(QKeyEvent *event) {
-	handleKeyReleaseEvent(event);
-}
-
-void GLNxsview::keyPressEvent(QKeyEvent *event) {
-	handleKeyPressEvent(event);
-}
-
-void GLNxsview::closeEvent(QCloseEvent *) {
-	handleCloseEvent(nullptr);
 }

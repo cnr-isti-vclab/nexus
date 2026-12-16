@@ -6,7 +6,6 @@ find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
 
 set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTOUIC ON)
 
 set(VIEW_HEADERS
 	controller.h
@@ -38,12 +37,10 @@ set(VIEW_HEADERS
 	renderers/opengl/gl_nexus.h
 	renderers/opengl/gl_renderer.h
 	renderers/opengl/gl_page.h
-	renderers/opengl/gl4_renderer.h
 	renderers/opengl/gl_nexus_page_renderer.h
 	renderers/qrhi/rhi_nxsview.h
 	renderers/qrhi/rhi_renderer.h
 	renderers/qrhi/gpu_cache_allocator.h
-	renderers/qrhi/qrhi_window.h
 	gui/trackball.h
 	gui/trackmode.h
 	gui/trackutils.h
@@ -67,17 +64,13 @@ set(VIEW_SOURCES
 	renderers/opengl/gl_nexus.cpp
 	renderers/opengl/gl_renderer.cpp
 	renderers/opengl/gl_page.cpp
-	renderers/opengl/gl4_renderer.cpp
 	renderers/opengl/gl_nexus_page_renderer.cpp
 	renderers/qrhi/rhi_nxsview.cpp
 	renderers/qrhi/rhi_renderer.cpp
-	renderers/qrhi/qrhi_window.cpp
 	renderers/qrhi/gpu_cache_allocator.cpp
 )
 
-add_executable(nxsview MACOSX_BUNDLE ${VIEW_SOURCES} ${VIEW_HEADERS}
-	nxsview.ui
-)
+add_executable(nxsview MACOSX_BUNDLE ${VIEW_SOURCES} ${VIEW_HEADERS})
 
 target_compile_features(nxsview PRIVATE cxx_std_20)
 target_compile_definitions(nxsview PRIVATE NXSVIEW_QRHI_RESOURCES)

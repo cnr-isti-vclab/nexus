@@ -333,7 +333,7 @@ void GLNexusPageRenderer::uploadNode(const DeviceUpdate &update) {
 	if(vertex_bytes > page.vertex_bytes_per_node ||
 	   index_bytes > page.index_bytes_per_node)
 		throw std::length_error("Nexus macronode exceeds its GPU page slot");
-	if(index_bytes && model.header.signature.face.size() != sizeof(uint16_t))
+    if(index_bytes && model.header.signature.face.size() != 3*sizeof(uint16_t))
 		throw std::runtime_error("OpenGL Nexus pages require 16-bit indices");
 	const NodeData &node_data = model.nodedata[update.node];
 	if(!node_data.memory)

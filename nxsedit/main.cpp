@@ -79,6 +79,7 @@ int main(int argc, char *argv[]) {
 	bool check = false;
 	bool compress = false;
 	bool legacy = false;
+	bool deepzoom = false;
 	bool drop_level = false;
 	QString recompute_error;
 
@@ -105,6 +106,7 @@ int main(int argc, char *argv[]) {
 	opt.addOption('l', "level", "remove nodes above level <level>, (root level is zero)", &max_level);
 	opt.addSwitch('L', "last level", "remove nodes from last level [requires -o]", &drop_level);
 	opt.addSwitch('g', "legacy format", "write version 2 with planar vertex data", &legacy);
+	opt.addSwitch('D', "deepzoom", "write node data and textures to a companion _files directory [requires -o]", &deepzoom);
 
 	//compression and quantization options
 	opt.addSwitch('z', "compress", "compress patches", &compress);
@@ -190,6 +192,10 @@ int main(int argc, char *argv[]) {
 		if(compress && output.isEmpty()) {
 			output = inputs[0].left(inputs[0].length()-4) + ".nxz";
 		}
+		if(deepzoom && output.isEmpty()) {
+			cerr << "Fatal error: deepzoom output requires -o" << endl;
+			return -1;
+		}
 		if(output.isEmpty() && ply.isEmpty()) return 0;
 		if(!output.isEmpty() && !ply.isEmpty())  {
 			cerr << "Fatal error: the output can be a ply file or a nexus file, not both" << endl;
@@ -245,6 +251,8 @@ int main(int argc, char *argv[]) {
 			}
 
 			Signature signature = nexus.header.signature;
+			if(deepzoom)
+				signature.setFlag(Signature::DEEPZOOM);
 			if(compress) {
 				signature.flags &= ~(Signature::MECO | Signature::CORTO);
 				signature.flags |= Signature::CORTO;

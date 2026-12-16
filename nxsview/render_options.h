@@ -53,7 +53,8 @@ public:
 			signature.vertex.hasNormals() && (mode & NORMALS),
 			signature.vertex.hasColors() && (mode & COLORS) && !(mode & PATCHES),
 			signature.face.hasIndex() && (mode & TRIANGLES),
-			signature.vertex.hasTextures() && (mode & TEXTURES)
+			signature.vertex.hasTextures() && (mode & TEXTURES),
+			signature.vertex.hasTextures()
 		};
 	}
 };

@@ -22,32 +22,260 @@ for more details.
 #include <QColorDialog>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QEvent>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include "nxsview.h"
+#include "renderers/opengl/gl_nxsview.h"
+#include "renderers/qrhi/rhi_nxsview.h"
 
 using namespace std;
 using namespace nx;
 
-Nxsview::Nxsview():
+Nxsview::Nxsview(Backend backend, bool share, QWidget *parent):
+	QWidget(parent),
     default_trackball(true), button(Trackball::BUTTON_NONE),
     current_viewpoint(static_cast<quint32>(-1)), current_time(-1), playing(false),
     hasToPick(false), pickX(0), pickY(0) {
+	setWindowTitle(tr("NxsView - ISTI-CNR"));
     colorBottom = Rgba8{64, 64, 128, 1};
     colorTop = Rgba8{0, 0, 0, 1};
     color = Rgba8{200, 200, 200, 1};
+	createInterface(backend, share);
 }
 
-void Nxsview::setTriangles(bool on)  { renderSettings.setMode(RenderSettings::TRIANGLES, on); requestUpdate(); }
-void Nxsview::setNormals(bool on)    { renderSettings.setMode(RenderSettings::NORMALS, on); requestUpdate(); }
-void Nxsview::setColors(bool on)     { renderSettings.setMode(RenderSettings::COLORS, on); requestUpdate(); }
-void Nxsview::setPatches(bool on)    { renderSettings.setMode(RenderSettings::PATCHES, on); requestUpdate(); }
-void Nxsview::setExtraction(bool on) { renderSettings.extracting = on; requestUpdate(); }
-void Nxsview::setFov(int value)      { renderSettings.fov = value; requestUpdate(); }
-void Nxsview::setInfo(bool on)       { renderSettings.info = on; requestUpdate(); }
-void Nxsview::setPrimitives(double value) { renderSettings.setMaxPrimitives(static_cast<uint32_t>(value * (1 << 20))); }
-void Nxsview::setError(double value)      { renderSettings.setError(value); requestUpdate(); }
+Nxsview::~Nxsview() {
+	delete renderWidget;
+}
+
+void Nxsview::createInterface(Backend backend, bool share) {
+	auto *layout = new QHBoxLayout(this);
+	if(backend == Backend::QRhi) {
+		rhiWidget = new RhiNxsview(*this, this);
+		renderWidget = rhiWidget;
+	} else {
+		glWidget = new GLNxsview(*this, backend, share, this);
+		renderWidget = glWidget;
+	}
+	renderWidget->setMinimumSize(800, 600);
+	renderWidget->setFocusPolicy(Qt::StrongFocus);
+	renderWidget->installEventFilter(this);
+	layout->addWidget(renderWidget, 1);
+
+	auto *controls = new QVBoxLayout;
+	layout->addLayout(controls);
+
+	auto *viewGroup = new QGroupBox(tr("View:"), this);
+	auto *viewLayout = new QVBoxLayout(viewGroup);
+	trianglesControl = new QCheckBox(tr("Triangles"), viewGroup);
+	normalsControl = new QCheckBox(tr("Normals"), viewGroup);
+	colorsControl = new QCheckBox(tr("Colors"), viewGroup);
+	patchesControl = new QCheckBox(tr("Patches"), viewGroup);
+	for(QCheckBox *check : {trianglesControl, normalsControl, colorsControl,
+	                         patchesControl})
+		viewLayout->addWidget(check);
+	trianglesControl->setChecked(true);
+	normalsControl->setChecked(true);
+	colorsControl->setChecked(true);
+
+	auto *light = new QPushButton(tr("Light"), viewGroup);
+	light->setCheckable(true);
+	auto *snapshot = new QPushButton(tr("Snapshot"), viewGroup);
+	viewLayout->addWidget(light);
+	viewLayout->addWidget(snapshot);
+
+	fovControl = new QSpinBox(viewGroup);
+	fovControl->setRange(5, 120);
+	fovControl->setSingleStep(10);
+	fovControl->setValue(30);
+	renderSettings.fov = 30.0f;
+	auto *viewForm = new QFormLayout;
+	viewForm->addRow(tr("Fov"), fovControl);
+	viewLayout->addLayout(viewForm);
+	infoControl = new QCheckBox(tr("Info"), viewGroup);
+	viewLayout->addWidget(infoControl);
+	controls->addWidget(viewGroup);
+
+	auto *colorsGroup = new QGroupBox(tr("Colors:"), this);
+	auto *colorsLayout = new QVBoxLayout(colorsGroup);
+	auto *top = new QPushButton(tr("top"), colorsGroup);
+	auto *bottom = new QPushButton(tr("bottom"), colorsGroup);
+	auto *meshColor = new QPushButton(tr("mesh"), colorsGroup);
+	colorsLayout->addWidget(top);
+	colorsLayout->addWidget(bottom);
+	colorsLayout->addWidget(meshColor);
+	controls->addWidget(colorsGroup);
+
+	auto *parametersGroup = new QGroupBox(tr("Parameters:"), this);
+	auto *parametersLayout = new QFormLayout(parametersGroup);
+	extractionControl = new QCheckBox(tr("Extract"), parametersGroup);
+	extractionControl->setChecked(true);
+	primitivesControl = new QDoubleSpinBox(parametersGroup);
+	primitivesControl->setDecimals(1);
+	primitivesControl->setMaximum(100);
+	errorControl = new QDoubleSpinBox(parametersGroup);
+	errorControl->setDecimals(1);
+	errorControl->setMaximum(100);
+	gpuControl = new QDoubleSpinBox(parametersGroup);
+	gpuControl->setDecimals(0);
+	gpuControl->setMaximum(24000);
+	gpuControl->setSingleStep(10);
+	ramControl = new QDoubleSpinBox(parametersGroup);
+	ramControl->setDecimals(0);
+	ramControl->setMaximum(48000);
+	ramControl->setSingleStep(100);
+	parametersLayout->addRow(extractionControl);
+	parametersLayout->addRow(tr("MTri"), primitivesControl);
+	parametersLayout->addRow(tr("Error"), errorControl);
+	parametersLayout->addRow(tr("Gpu"), gpuControl);
+	parametersLayout->addRow(tr("Ram"), ramControl);
+	controls->addWidget(parametersGroup);
+	controls->addStretch();
+
+	connect(light, &QPushButton::toggled, this,
+	        [this](bool on) { lightTrackball(on); });
+	if(glWidget)
+		connect(snapshot, &QPushButton::clicked, glWidget, &GLNxsview::getSnapshot);
+	else
+		connect(snapshot, &QPushButton::clicked, rhiWidget, &RhiNxsview::getSnapshot);
+	connect(trianglesControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setTriangles(on); });
+	connect(normalsControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setNormals(on); });
+	connect(colorsControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setColors(on); });
+	connect(patchesControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setPatches(on); });
+	connect(fovControl, &QSpinBox::valueChanged, this,
+	        [this](int value) { setFov(value); });
+	connect(infoControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setInfo(on); });
+	connect(extractionControl, &QCheckBox::toggled, this,
+	        [this](bool on) { setExtraction(on); });
+	connect(primitivesControl, &QDoubleSpinBox::valueChanged, this,
+	        [this](double value) { setPrimitives(value); });
+	connect(errorControl, &QDoubleSpinBox::valueChanged, this,
+	        [this](double value) { setError(value); });
+	connect(gpuControl, &QDoubleSpinBox::valueChanged, this,
+	        [this](double value) { setGpu(value); });
+	connect(ramControl, &QDoubleSpinBox::valueChanged, this,
+	        [this](double value) { setRam(value); });
+	connect(top, &QPushButton::clicked, this, [this] { setColorTop(this); });
+	connect(bottom, &QPushButton::clicked, this, [this] { setColorBottom(this); });
+	connect(meshColor, &QPushButton::clicked, this, [this] {
+		setColor(this);
+		if(rhiWidget) {
+			rhiWidget->renderer.setMeshColor(color);
+		}
+	});
+}
+
+void Nxsview::requestUpdate() {
+	if(renderWidget)
+		renderWidget->update();
+}
+
+bool Nxsview::eventFilter(QObject *watched, QEvent *event) {
+	if(watched != renderWidget)
+		return QWidget::eventFilter(watched, event);
+
+	switch(event->type()) {
+	case QEvent::Wheel:
+		handleWheelEvent(static_cast<QWheelEvent *>(event), renderWidget->height());
+		return true;
+	case QEvent::MouseMove:
+		handleMouseMoveEvent(static_cast<QMouseEvent *>(event), renderWidget->height());
+		return true;
+	case QEvent::MouseButtonPress:
+		handleMousePressEvent(static_cast<QMouseEvent *>(event), renderWidget->height());
+		renderWidget->grabMouse();
+		return true;
+	case QEvent::MouseButtonRelease:
+		handleMouseReleaseEvent(static_cast<QMouseEvent *>(event), renderWidget->height());
+		if(QWidget::mouseGrabber() == renderWidget)
+			renderWidget->releaseMouse();
+		return true;
+	case QEvent::MouseButtonDblClick:
+		handleMouseDoubleClickEvent(static_cast<QMouseEvent *>(event), renderWidget->height());
+		return true;
+	case QEvent::KeyRelease:
+		handleKeyReleaseEvent(static_cast<QKeyEvent *>(event));
+		return true;
+	case QEvent::KeyPress:
+		handleKeyPressEvent(static_cast<QKeyEvent *>(event));
+		return true;
+	default:
+		return QWidget::eventFilter(watched, event);
+	}
+}
+
+void Nxsview::setTriangles(bool on) {
+	QSignalBlocker blocker(trianglesControl);
+	trianglesControl->setChecked(on);
+	renderSettings.setMode(RenderSettings::TRIANGLES, on);
+	requestUpdate();
+}
+void Nxsview::setNormals(bool on) {
+	QSignalBlocker blocker(normalsControl);
+	normalsControl->setChecked(on);
+	renderSettings.setMode(RenderSettings::NORMALS, on);
+	requestUpdate();
+}
+void Nxsview::setColors(bool on) {
+	QSignalBlocker blocker(colorsControl);
+	colorsControl->setChecked(on);
+	renderSettings.setMode(RenderSettings::COLORS, on);
+	requestUpdate();
+}
+void Nxsview::setPatches(bool on) {
+	QSignalBlocker blocker(patchesControl);
+	patchesControl->setChecked(on);
+	renderSettings.setMode(RenderSettings::PATCHES, on);
+	requestUpdate();
+}
+void Nxsview::setExtraction(bool on) {
+	QSignalBlocker blocker(extractionControl);
+	extractionControl->setChecked(on);
+	renderSettings.extracting = on;
+	requestUpdate();
+}
+void Nxsview::setFov(int value) {
+	QSignalBlocker blocker(fovControl);
+	fovControl->setValue(value);
+	renderSettings.fov = value;
+	requestUpdate();
+}
+void Nxsview::setInfo(bool on) {
+	QSignalBlocker blocker(infoControl);
+	infoControl->setChecked(on);
+	renderSettings.info = on;
+	requestUpdate();
+}
+void Nxsview::setPrimitives(double value) {
+	QSignalBlocker blocker(primitivesControl);
+	primitivesControl->setValue(value);
+	renderSettings.setMaxPrimitives(static_cast<uint32_t>(value * (1 << 20)));
+}
+void Nxsview::setError(double value) {
+	QSignalBlocker blocker(errorControl);
+	errorControl->setValue(value);
+	renderSettings.setError(value);
+	requestUpdate();
+}
 void Nxsview::setGpu(double value)        {
+	QSignalBlocker blocker(gpuControl);
+	gpuControl->setValue(value);
     const uint64_t capacity = static_cast<uint64_t>(value * (1 << 20));
     if(scene.nexusModels.empty())
         scene.controller.setGpu(capacity);
@@ -55,6 +283,8 @@ void Nxsview::setGpu(double value)        {
     requestUpdate();
 }
 void Nxsview::setRam(double value) {
+	QSignalBlocker blocker(ramControl);
+	ramControl->setValue(value);
     const uint64_t capacity = static_cast<uint64_t>(value * (1 << 20));
     if(scene.nexusModels.empty())
         scene.controller.setRam(capacity);
@@ -264,8 +494,4 @@ void Nxsview::handleKeyReleaseEvent(QKeyEvent *event) {
 
 void Nxsview::handleKeyPressEvent(QKeyEvent *event) {
     event->ignore();
-}
-
-void Nxsview::handleCloseEvent(QCloseEvent *) {
-    // The concrete backend owns controller/context shutdown policy.
 }

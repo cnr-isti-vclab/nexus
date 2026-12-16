@@ -26,17 +26,24 @@ for more details.
 #include "scene.h"
 #include "trackball.h"
 
-class QCloseEvent;
+class QCheckBox;
+class QDoubleSpinBox;
+class QEvent;
 class QKeyEvent;
 class QMouseEvent;
+class QPushButton;
+class QSpinBox;
 class QWheelEvent;
+class GLNxsview;
+class RhiNxsview;
 
-// Renderer-independent view state and interaction. Concrete widgets own their
-// native rendering surface and implement requestUpdate().
-class Nxsview {
+class Nxsview : public QWidget {
 public:
-    Nxsview();
-    virtual ~Nxsview() = default;
+	enum class Backend { OpenGL, Nexus, QRhi };
+
+	explicit Nxsview(Backend backend = Backend::OpenGL,
+	                 bool share = true, QWidget *parent = nullptr);
+	~Nxsview() override;
 
 	Scene scene;
 
@@ -68,7 +75,8 @@ public:
     void advanceViewpointAnimation();
 
 protected:
-    virtual void requestUpdate() = 0;
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
     nx::RenderSettings renderSettings;
 
     Trackball trackball;
@@ -87,6 +95,30 @@ protected:
     int pickX;
     int pickY;
 
+private:
+	friend class GLNxsview;
+	friend class RhiNxsview;
+
+	void requestUpdate();
+
+	QWidget *renderWidget = nullptr;
+	GLNxsview *glWidget = nullptr;
+	RhiNxsview *rhiWidget = nullptr;
+
+	QCheckBox *trianglesControl = nullptr;
+	QCheckBox *normalsControl = nullptr;
+	QCheckBox *colorsControl = nullptr;
+	QCheckBox *patchesControl = nullptr;
+	QCheckBox *infoControl = nullptr;
+	QCheckBox *extractionControl = nullptr;
+	QSpinBox *fovControl = nullptr;
+	QDoubleSpinBox *primitivesControl = nullptr;
+	QDoubleSpinBox *errorControl = nullptr;
+	QDoubleSpinBox *gpuControl = nullptr;
+	QDoubleSpinBox *ramControl = nullptr;
+
+	void createInterface(Backend backend, bool share);
+
     void handleWheelEvent(QWheelEvent *event, int height);
     void handleMouseMoveEvent(QMouseEvent *event, int height);
     void handleMousePressEvent(QMouseEvent *event, int height);
@@ -94,7 +126,6 @@ protected:
     void handleMouseDoubleClickEvent(QMouseEvent *event, int height);
     void handleKeyReleaseEvent(QKeyEvent *event);
     void handleKeyPressEvent(QKeyEvent *event);
-    void handleCloseEvent(QCloseEvent *event);
 };
 
 #endif // NX_NXSVIEW_H

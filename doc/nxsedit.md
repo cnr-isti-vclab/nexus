@@ -14,6 +14,8 @@ All operations generate a new nexus leaving the old one untouched.
 
 **-o <FILE>**: filename of the nexus output file, .nxs is added automatically
 
+**-D, --deepzoom**: write node data and textures to a companion `<output-base>_files` directory [requires -o]
+
 **-p <FILE>**: filename of the ply output file
 
 **-s <val>**: extract a subset of the nxs of a given size (in MB), pruning lower error nodes [requires -o] 
