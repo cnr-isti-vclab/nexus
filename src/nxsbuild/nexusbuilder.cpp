@@ -656,9 +656,8 @@ void NexusBuilder::processBlock(KDTreeSoup *input, StreamSoup *output, uint bloc
 				quint64 size = pad(nodeTex.size());
 				nodeTex.resize(size);
 				nodeTex.seek(size);
-			}
-			{
-				QMutexLocker locker(&m_builder);
+
+				// Adjacent offsets delimit each JPEG, so publish in file order.
 				textures.push_back(t);
 				for(Patch &patch: node_patches)
 					patch.texture = textures.size()-1; //last texture inserted
